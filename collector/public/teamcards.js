@@ -279,17 +279,21 @@ const plugins = {
     const hover = opt?.hover, D = pgData(ctx), s = sz(card), edit = card.classList.contains('pg-edit');
     const big$ = card.querySelector('.cr-big'); if (big$) big$.innerHTML = pgHead(D, s, ctx.period);
     const W = el.clientWidth || 300, H = el.clientHeight || 200, strip = edit ? 30 : 0;
-    const T = pgSplit(D.used.map((it) => ({ it, v: it.uses })), 0, 0, W, H - strip);
+    const T = pgFit(D.used, W, H - strip);
     const marks = (x) => x.agents.map((a) => globalThis.PuddleAgents?.mark(a, 13, true) || '').join('');
     const chip = (x, act) => `<i class="pg-chip${act === 'show' ? ' pg-back' : ''}" data-l="${esc(x.label)}" data-act="${act}">${esc(x.label)}${act ? `<b>${act === 'show' ? '↺' : '×'}</b>` : ''}</i>`;
-    el.innerHTML = `${T.map((t) => { const roomy = t.w > 58 && t.h > 38; return `<div class="pg-tt${roomy ? '' : ' pg-tiny'}" data-l="${esc(t.it.label)}" style="left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px;--c:${t.it.c}">${roomy ? `<b>${esc(t.it.label)}</b><em>${big(t.it.uses)}</em><span class="pg-ag">${marks(t.it)}</span><button class="pg-x" type="button" data-l="${esc(t.it.label)}" aria-label="Hide ${esc(t.it.label)}">×</button>` : ''}</div>`; }).join('')}${strip ? `<div class="pg-idle" style="height:${strip}px">${edit ? `${D.hid.length ? `<span>Hidden</span>${D.hid.map((x) => chip(x, 'show')).join('')}` : '<span>Tap a tile to hide it</span>'}${D.idle.length ? `<span>Never used</span>${D.idle.map((x) => chip(x, 'hide')).join('')}` : ''}` : ''}</div>` : ''}`;
+    el.innerHTML = `${T.map((t) => { const roomy = t.w > 58 && t.h > 38; return `<div class="pg-tt${roomy ? '' : ' pg-tiny'}${t.it.rest ? ' pg-more' : ''}" data-l="${esc(t.it.label)}" style="left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px;--c:${t.it.c}">${roomy ? `<b>${esc(t.it.label)}</b><em>${big(t.it.uses)}</em><span class="pg-ag">${marks(t.it)}</span>${t.it.rest ? '' : `<button class="pg-x" type="button" data-l="${esc(t.it.label)}" aria-label="Hide ${esc(t.it.label)}">×</button>`}` : ''}</div>`; }).join('')}${strip ? `<div class="pg-idle" style="height:${strip}px">${edit ? `${D.hid.length ? `<span>Hidden</span>${D.hid.map((x) => chip(x, 'show')).join('')}` : '<span>Tap a tile to hide it</span>'}${D.idle.length ? `<span>Never used</span>${D.idle.map((x) => chip(x, 'hide')).join('')}` : ''}` : ''}</div>` : ''}`;
     const again = () => plugins.draw(card, ctx, opt);
     const btn = card.querySelector('.pg-hide');
     if (btn && !btn.dataset.on) { btn.dataset.on = 1; btn.addEventListener('click', () => { card.classList.toggle('pg-edit'); btn.classList.toggle('on', card.classList.contains('pg-edit')); again(); }); }
     for (const x of el.querySelectorAll('.pg-x')) x.addEventListener('click', (e) => { e.stopPropagation(); pgSetHidden(x.dataset.l, true); again(); });
-    if (edit) for (const t of el.querySelectorAll('.pg-tt')) t.addEventListener('click', () => { pgSetHidden(t.dataset.l, true); again(); });
+    if (edit) for (const t of el.querySelectorAll('.pg-tt:not(.pg-more)')) t.addEventListener('click', () => { pgSetHidden(t.dataset.l, true); again(); });
     for (const c of el.querySelectorAll('.pg-chip[data-act="show"], .pg-chip[data-act="hide"]')) c.addEventListener('click', () => { pgSetHidden(c.dataset.l, c.dataset.act === 'hide'); again(); });
-    if (hover) for (const t of el.querySelectorAll('[data-l]:not(button)')) { const x = D.all.find((y) => y.label === t.dataset.l); if (x) hover(t, () => pgTip(ctx, x)); }
+    if (hover) for (const t of el.querySelectorAll('[data-l]:not(button)')) {
+      const x = D.all.find((y) => y.label === t.dataset.l), more = T.find((m) => m.it.rest && m.it.label === t.dataset.l)?.it;
+      if (x) hover(t, () => pgTip(ctx, x));
+      else if (more) hover(t, () => ptt(esc(more.label), `${big(more.uses)}<span class="pl-u">tool calls</span>`, '', more.rest.slice(0, 10).map((r) => ({ c: r.c, w: r.uses / Math.max(1, more.rest[0].uses), n: esc(r.label), v: nf(r.uses) }))));
+    }
     anim(card, 'plugins');
     keep(el, again);
   },
@@ -448,6 +452,14 @@ const pgTip = (ctx, x) => {
   const ps = [...x.who].sort((a, b) => (x.by[b] || 0) - (x.by[a] || 0)), pm = Math.max(1, ...ps.map((u) => x.by[u] || 0));
   return `<div class="tt pwt pgt"><div class="pwt-hd"><p class="tt-h">${esc(x.label)}</p><p class="pgt-k"><i style="background:${x.c}"></i>${x.kind}</p>${ag ? `<p class="pgt-a">${ag}</p>` : ''}${x.desc ? `<p class="pgt-d">${esc(x.desc)}</p>` : ''}</div>
     <div class="pwt-ps">${ps.map((u) => `<div style="--c:${ctx.colorOf(u)};--w:${((x.by[u] || 0) / pm) * 100}%"><span><i class="pgt-f" style="background:${ctx.colorOf(u)}">${esc((ctx.nameOf(u) || '?')[0])}</i>${esc(ctx.nameOf(u))}</span><b>${x.idle ? 'loaded' : `${nf(x.by[u] || 0)} tool calls`}</b></div>`).join('')}</div></div>`;
+};
+const pgFit = (used, W, H, min = 24) => {
+  for (let keep = used.length; ; keep--) {
+    const rest = used.slice(keep), more = rest.length ? [{ label: `${rest.length} more`, c: 'var(--muted)', uses: sum(rest.map((x) => x.uses)), agents: [], rest }] : [];
+    const list = [...used.slice(0, keep), ...more], floor = (sum(list.map((x) => x.uses)) * min) / Math.max(1, Math.min(W, H));
+    const T = pgSplit(list.map((it) => ({ it, v: it.rest ? Math.max(it.uses, floor) : it.uses })), 0, 0, W, H);
+    if (keep <= 1 || T.every((t) => t.w >= min && t.h >= min)) return T;
+  }
 };
 const pgSplit = (items, x, y, w, h, out = []) => {
   if (!items.length) return out;

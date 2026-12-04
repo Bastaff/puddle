@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- **Tool calls on Me fit their card:** the biggest tools show, the rest fold into one "more" tile.
+
 ## 0.1.0
 
 - **Me is made of cards:** today, when you work, prompts, tokens, code, models and plugins, over 7, 30 or 90 days.

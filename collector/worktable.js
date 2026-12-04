@@ -93,16 +93,22 @@ export async function workReady(S) {
   return (await S.one(`SELECT v FROM rollup_state WHERE k = 'work'`).catch(() => null))?.v === String(WORK_VERSION);
 }
 
-export async function fillWork(S, { most = 50, each = (fn) => fn(S) } = {}) {
+export async function fillWork(S, { most = 50, per = 40, each = (fn) => fn(S) } = {}) {
   const st = String((await S.one(`SELECT v FROM rollup_state WHERE k = 'work'`))?.v || '');
   if (st === String(WORK_VERSION)) return true;
   const put = (v) => S.run(`INSERT INTO rollup_state (k, v) VALUES ('work', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, [v]);
-  let after = st.startsWith(`${WORK_VERSION}:`) ? st.slice(String(WORK_VERSION).length + 1) : null;
-  if (after == null) { await S.run(`DELETE FROM work_seg`); after = ''; await put(`${WORK_VERSION}:`); }
-  const sids = await S.all(`SELECT DISTINCT session_id FROM events WHERE session_id IS NOT NULL AND session_id > ? ORDER BY session_id LIMIT ?`, [after, most]);
-  for (const { session_id: sid } of sids) await each((T) => refreshWork(T, sid), sid);
-  if (sids.length < most) { await put(String(WORK_VERSION)); return true; }
-  await put(`${WORK_VERSION}:${sids.at(-1).session_id}`);
+  const mark = st.startsWith(`${WORK_VERSION}:`) ? st.slice(String(WORK_VERSION).length + 1) : null;
+  if (mark == null) await S.run(`DELETE FROM work_seg`);
+  const before = mark?.startsWith('t') ? Number(mark.slice(1)) : Date.now() + 86_400_000;
+  const edge = Number((await S.one(`SELECT ts FROM events WHERE session_id IS NOT NULL AND ts < ? ORDER BY ts DESC LIMIT 1 OFFSET ?`, [before, most * per]))?.ts);
+  const from = Number.isFinite(edge) ? edge : 0;
+  const seen = (await S.all(`SELECT DISTINCT session_id FROM events WHERE session_id IS NOT NULL AND ts >= ? AND ts < ?`, [from, before])).map((r) => r.session_id);
+  for (const sid of seen) {
+    if (await S.one(`SELECT 1 x FROM events WHERE session_id = ? AND ts >= ? LIMIT 1`, [sid, before])) continue;
+    await each((T) => refreshWork(T, sid), sid);
+  }
+  if (!Number.isFinite(edge)) { await put(String(WORK_VERSION)); return true; }
+  await put(`${WORK_VERSION}:t${edge}`);
   return false;
 }
 
