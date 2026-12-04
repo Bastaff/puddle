@@ -1,17 +1,19 @@
 import { rollupColumns, promptColumns, taskColumns, TASK_NAMES, QUARTER, ACTIVE_NAMES } from './rollup.js';
-import { contextWindow } from './pricing.js';
+import { contextWindow, priceFor } from './pricing.js';
 import * as R from './flags.js';
 import { asSql } from './sql.js';
 import { WINNERS, daySplit, doneDays, pqReady, TOOL_CATEGORY, CATEGORIES } from './fast.js';
 import { activeSegments, rhythm } from './forecast.js';
-import { workDays } from './mework.js';
+import { workDays, kindDays } from './mework.js';
+import { sessionSegments, workTime, AWAY } from './worktime.js';
+import { workSegments, workReady, agentRuns } from './worktable.js';
 import { profile, commonFacts } from './insights-text.js';
 import { planLabel, planTool, isRun, canonicalClient } from './agents.js';
 
 const CLIENT = `COALESCE(s.entrypoint, s.terminal_type, 'unknown')`;
 const HOUR = 3600_000;
 
-function scopeClause(scope, alias, S, { ts = 'ts', org = null } = {}) {
+export function scopeClause(scope, alias, S, { ts = 'ts', org = null } = {}) {
   if (!scope.length) return { sql: '1 = 0', params: [] };
   const parts = scope.map((m) => {
     const p = [m.account_id, Math.floor(m.since || 0)];
@@ -201,19 +203,31 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
     }
     return out;
   };
+  const rawSegments = async (f) => {
+    const w = where({ ...f, from: f.from - AWAY }, 'e');
+    const rows = await all(`SELECT e.user_key, e.session_id, e.ts, e.name, e.tool_name tool, e.duration_ms dur, COALESCE(${J('e.attrs_json', 'agent.id')}, ${J('e.attrs_json', 'agent.name')}) sub,
+        CASE WHEN e.name = 'tool_decision' AND ${J('e.attrs_json', 'source')} LIKE 'user%' THEN 1 ELSE 0 END by_user, s.entrypoint
+      FROM events e LEFT JOIN sessions s ON s.session_id = e.session_id WHERE e.session_id IS NOT NULL AND e.name IN ('user_prompt', 'api_request', 'tool_result', 'tool_decision') AND ${w.sql}
+      ORDER BY e.ts, e.id`, w.params);
+    const by = new Map(); for (const r of rows) (by.get(r.session_id) || by.set(r.session_id, []).get(r.session_id)).push(r);
+    return [...by].flatMap(([sid, ev]) => sessionSegments(ev.map((r) => ({ ts: r.ts, name: r.name, tool: r.tool, dur: r.dur, sub: r.sub ?? null, byUser: Number(r.by_user) === 1 })), { scripted: isRun(ev[0].entrypoint) })
+      .map((x) => ({ ...x, session: sid, user_key: ev.findLast((r) => r.user_key != null)?.user_key ?? null, scripted: isRun(ev[0].entrypoint) })));
+  };
   const unionRuns = (list) => {
     const segs = (list || []).filter((x) => x.b > x.a).map((x) => [x.a, x.b]).sort((x, y) => x[0] - y[0]), out = [];
     for (const s1 of segs) { const last = out[out.length - 1]; if (last && s1[0] <= last[1]) last[1] = Math.max(last[1], s1[1]); else out.push([...s1]); }
     return out;
   };
-  const sessionTimes = (runs, rows) => {
-    const min = new Map(), last = new Map(), by = new Map();
+  const sessionTimes = (runs, rows, since = Infinity) => {
+    const min = new Map(), last = new Map(), today = new Map(), by = new Map();
     for (const list of (runs || rows || new Map()).values()) for (const r of list) { if (!by.has(r.session)) by.set(r.session, []); by.get(r.session).push(r); }
     for (const [sid, list] of by) {
-      min.set(sid, (runs ? unionRuns(list) : activeSegments(list)).reduce((a, [x, y]) => a + (y - x) / 60_000, 0));
+      const segs = runs ? unionRuns(list) : activeSegments(list);
+      min.set(sid, segs.reduce((a, [x, y]) => a + (y - x) / 60_000, 0));
+      today.set(sid, segs.reduce((a, [x, y]) => a + Math.max(0, y - Math.max(x, since)) / 60_000, 0));
       last.set(sid, list.reduce((m, x) => Math.max(m, runs ? x.b : Number(x.ts)), 0));
     }
-    return { min, last };
+    return { min, last, today };
   };
   const sessionTimesIn = async (f) => {
     if (rollup()) return sessionTimes(await activeRuns(f), null);
@@ -489,7 +503,7 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
       return all(`SELECT ${day} AS day, user_key, SUM(tok) tokens FROM ${src.sql} GROUP BY 1, 2 HAVING SUM(tok) > 0 ORDER BY 1`, src.params);
     },
 
-    async codeLines(f, tzMin, projectOf = () => null) {
+    async codeLines(f, tzMin, projectOf = () => null, pin = new Set()) {
       const day = T('ts', 'day', { offSec: Math.round(tzMin || 0) * 60 });
       const w = where(f, 'e');
       const rows = await all(`SELECT ${day} AS day, e.session_id, SUM(${J('attrs_json', 'added', 'int')}) added, SUM(${J('attrs_json', 'removed', 'int')}) removed
@@ -502,7 +516,7 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
         p.added += Number(r.added) || 0; p.removed += Number(r.removed) || 0; by.set(name, p);
       }
       const all5 = [...by.values()].sort((a, b) => (b.added + b.removed) - (a.added + a.removed));
-      const top = all5.filter((p) => p.name !== 'Other').slice(0, 5), rest = all5.filter((p) => !top.includes(p));
+      const named = all5.filter((p) => p.name !== 'Other'), fresh = named.filter((p) => pin.has(p.name)).slice(0, 2), top = [...fresh, ...named.filter((p) => !fresh.includes(p))].slice(0, 5).sort((a, b) => (b.added + b.removed) - (a.added + a.removed)), rest = all5.filter((p) => !top.includes(p));
       if (rest.length) {
         const o = { name: 'Other', added: 0, removed: 0, days: new Map() };
         for (const p of rest) { o.added += p.added; o.removed += p.removed; for (const d of p.days.values()) { const x = o.days.get(d.day) || { day: d.day, added: 0, removed: 0 }; x.added += d.added; x.removed += d.removed; o.days.set(d.day, x); } }
@@ -527,7 +541,33 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
       const w = where(f, 'e');
       const rows = await all(`SELECT e.ts, e.session_id, e.name, e.tool_name, ${J('e.attrs_json', 'cmd_kind')} cmd_kind, ${J('e.attrs_json', 'ext')} ext
         FROM events e WHERE e.name IN ('user_prompt', 'api_request', 'tool_result') AND ${w.sql}`, w.params);
-      return workDays(rows, { tzMin });
+      const old = workDays(rows, { tzMin }), time = (await this.workTime(f, tzMin)).all, by = new Map(time.days.map((d) => [d.day, d]));
+      const blank = { you: 0, agent: 0, both: 0, agentHours: 0, peak: 0 };
+      const days = [...new Set([...old.days.map((d) => d.day), ...by.keys()])].sort().map((k) => {
+        const d = old.days.find((x) => x.day === k) || { day: k, kinds: {}, cmd: {}, ext: {} }, t = by.get(k) || blank;
+        return { ...d, ...t, day: k, working: t.agent, waiting: t.you };
+      });
+      return { days, actions: old.actions, time: { you: time.you, agent: time.agent, both: time.both, agentHours: time.agentHours, peak: time.peak, hours: time.hours } };
+    },
+
+    async workTime(f, tzMin = 0) {
+      const plain = !f.client && !(f.scope && f.scope.some((m) => !m.all));
+      let segs;
+      if (plain && rollup() && await workReady(S)) {
+        const since = new Map((f.scope || []).map((m) => [m.account_id, Math.floor(m.since || 0)]));
+        segs = (await workSegments(S, { from: f.from, to: f.to, members: f.members || (f.scope ? [...since.keys()] : null), user: f.user }))
+          .map((s) => (since.has(s.user_key) ? { ...s, a: Math.max(s.a, since.get(s.user_key)) } : s)).filter((s) => s.b > s.a);
+      } else segs = await rawSegments(f);
+      const range = { from: f.from, to: f.to, tzMin }, groups = new Map();
+      for (const s of segs) (groups.get(s.user_key) || groups.set(s.user_key, []).get(s.user_key)).push(s);
+      const scripted = (list) => workTime(list.filter((s) => s.scripted), range).agent;
+      return { all: { ...workTime(segs, range), scripted: scripted(segs) }, byUser: new Map([...groups].map(([u, list]) => [u, { ...workTime(list, range), scripted: scripted(list) }])) };
+    },
+
+    async workKinds(f, tzMin) {
+      if (!rollup()) return kindDays((await all(`SELECT e.session_id, e.ts, e.name, e.tool_name, 1 n FROM events e WHERE e.name IN ('api_request', 'tool_result') AND ${where(f, 'e').sql}`, where(f, 'e').params)), { tzMin });
+      const w = where({ ...f, from: Math.floor(f.from / QUARTER) * QUARTER }, 'r', { ts: 'bucket', org: 'r.org' });
+      return kindDays(await all(`SELECT r.session_id, r.bucket ts, r.name, r.tool_name, SUM(r.n) n FROM event_rollup r WHERE r.name IN ('api_request', 'tool_result') AND ${w.sql} GROUP BY 1, 2, 3, 4`, w.params), { tzMin });
     },
 
     async team(f, tzMin = 0, { single = false, parts = 'all', skip = [] } = {}) {
@@ -643,14 +683,14 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
           fills: peaks.length <= 60 ? peaks.map((x) => Math.round(x * 100)) : Array.from({ length: 60 }, (_, i) => Math.round(peaks[Math.round((i / 59) * (peaks.length - 1))] * 100)) };
       };
       const sNames = source(f, { names: ['skill_activated', 'api_request', 'subagent_completed'], day: 'team.features' });
-      const names$ = skips.has('features') ? Promise.resolve(new Map()) : group(`SELECT e.user_key, CASE name WHEN 'skill_activated' THEN 'skill' WHEN 'api_request' THEN 'mcp' ELSE 'agent' END kind, label, SUM(n) n
-          FROM ${sNames.sql} WHERE label IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 4 DESC, 3`, sNames.params);
+      const names$ = skips.has('features') ? Promise.resolve(new Map()) : group(`SELECT e.user_key, CASE name WHEN 'skill_activated' THEN 'skill' WHEN 'api_request' THEN 'mcp' ELSE 'agent' END kind, label, e.agent agent, SUM(n) n
+          FROM ${sNames.sql} WHERE label IS NOT NULL GROUP BY 1, 2, 3, 4 ORDER BY 5 DESC, 3`, sNames.params);
       const mem = f.members ? { sql: `user_key IN (${f.members.map(() => '?').join(', ') || 'NULL'})`, p: f.members } : { sql: '1 = 1', p: [] };
       const plugins$ = skips.has('features') ? Promise.resolve(new Map()) : (() => {
-        const key = mem.p.join(','), hit = pluginCache.get(key);
+        const key = `${mem.p.join(',')}|${Math.floor(f.from / 6e5)}|${Math.floor(f.to / 6e5)}`, hit = pluginCache.get(key);
         if (hit && clock() - hit.at < 600_000) return hit.p;
-        const p = group(`SELECT user_key, ${J('attrs_json', 'plugin.name')} label, MAX(ts) ts FROM events
-          WHERE name = 'plugin_loaded' AND ts >= ? AND ${mem.sql} GROUP BY 1, 2 ORDER BY 1, 2`, [clock() - 90 * 864e5, ...mem.p]);
+        const p = group(`SELECT user_key, ${J('attrs_json', 'plugin.name')} label, agent, MAX(ts) ts FROM events
+          WHERE name = 'plugin_loaded' AND ts >= ? AND ts < ? AND ${mem.sql} GROUP BY 1, 2, 3 ORDER BY 1, 2`, [Math.floor(f.from), Math.ceil(f.to), ...mem.p]);
         pluginCache.set(key, { at: clock(), p });
         p.catch(() => pluginCache.delete(key));
         if (pluginCache.size > 200) pluginCache.delete(pluginCache.keys().next().value);
@@ -849,10 +889,15 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
 
       const med = (a) => { const v = a.filter((x) => x != null && x >= 0).sort((x, y) => x - y); return v.length ? v[Math.floor(v.length / 2)] : null; };
       const now = clock();
+      const workAll = await this.workTime(f, tzMin), workBy = workAll.byUser;
+      const heat = Array.from({ length: 7 }, () => Array(24).fill(0));
+      for (const wt of workBy.values()) for (const h of wt.hours) { const L = new Date(h.hour + Math.round(tzMin) * 60_000); heat[(L.getUTCDay() + 6) % 7][L.getUTCHours()] += h.agent; }
+      const byHour = Array.from({ length: 24 }, (_, h) => heat.reduce((a, row) => a + row[h], 0));
+      const when = { heat, byHour, peakHours: byHour.map((v, h) => [h, v]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([h]) => h) };
       const people = users.map((u) => {
         const s1 = stat.get(u.user_key) || {}, p1 = prev.get(u.user_key) || {};
         const mt = {}; for (const r of metrics.get(u.user_key) || []) mt[`${r.name}${r.type ? '.' + r.type : ''}`] = r.v;
-        const nm = (kind) => (names.get(u.user_key) || []).filter((r) => r.kind === kind).map((r) => ({ label: r.label, n: r.n }));
+        const nm = (kind) => (names.get(u.user_key) || []).filter((r) => r.kind === kind).map((r) => ({ label: r.label, n: r.n, agent: r.agent }));
         const prompts = s1.prompts || 0;
         const row = {
           ...u,
@@ -873,7 +918,7 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
           })(),
           cacheHit: s1.input_all ? (s1.cache_read || 0) / s1.input_all : null,
           features: { skills: s1.skills || 0, mcp: s1.mcp || 0, subagents: s1.subagents || 0, web: s1.web || 0, edits: s1.edits || 0, mentions: s1.mentions || 0, plugins: (plugins.get(u.user_key) || []).length },
-          featureNames: { skills: nm('skill'), mcp: nm('mcp'), subagents: nm('agent'), plugins: (plugins.get(u.user_key) || []).map((r) => ({ label: r.label })) },
+          featureNames: { skills: nm('skill'), mcp: nm('mcp'), subagents: nm('agent'), plugins: (plugins.get(u.user_key) || []).map((r) => ({ label: r.label, agent: r.agent })) },
           compactions: s1.compactions || 0,
           models: (models.get(u.user_key) || []).map((r) => ({ model: r.model, tokens: r.tokens })),
           effort: Object.fromEntries((effort.get(u.user_key) || []).map((r) => [r.effort, r.n])),
@@ -927,8 +972,19 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
           .map((fl) => ({ ...fl, acknowledged: fbOf(k, fl.kind)?.verdict === 'yes' }))
           .sort((a, b) => (a.acknowledged - b.acknowledged) || R.LEVEL_RANK[a.level] - R.LEVEL_RANK[b.level]);
         row.flags = shown;
+        const mac = f.setup?.byUser?.get(k);
+        row.mac = mac?.alive ? { alive: mac.alive, gone: mac.gone || null } : null;
         row.topTools = [...mine].sort((a, b) => b.calls - a.calls).slice(0, 4).map((r) => ({ tool: r.tool, calls: r.calls, fails: r.fails, cat: catOf(r.tool) }));
-        row.activeMinutes = row.hours.total;
+        const wt = workBy.get(k);
+        row.work = { you: wt?.you || 0, agent: wt?.agent || 0, agentHours: wt?.agentHours || 0, both: wt?.both || 0, peak: wt?.peak || 0, scripted: wt?.scripted || 0, days: (wt?.days || []).map((d) => [d.day, d.agent, d.you]) };
+        row.activeMinutes = wt ? wt.agent : row.hours.total;
+        row.today = (() => {
+          const L = (t) => new Date(t + Math.round(tzMin) * 60_000), dayOf = (t) => L(t).toISOString().slice(0, 10), td = dayOf(now);
+          const byHour = Array(24).fill(0), you = Array(24).fill(0), typ = Array(24).fill(0), typY = Array(24).fill(0), past = new Set();
+          for (const h of wt?.hours || []) { const d = dayOf(h.hour), hr = L(h.hour).getUTCHours(); if (d === td) { byHour[hr] += h.agent; you[hr] += h.you; } else if (h.agent > 0 || h.you > 0) { typ[hr] += h.agent; typY[hr] += h.you; past.add(d); } }
+          const n = past.size, minutes = Math.round(byHour.reduce((x, v) => x + v, 0));
+          return { minutes, you: Math.round(you.reduce((x, v) => x + v, 0)), byHour: byHour.map(Math.round), youByHour: you.map(Math.round), usual: n ? Math.round(typ.reduce((x, v) => x + v, 0) / n) : 0, typicalDay: typ.map((v) => (n ? Math.round(v / n) : 0)), usualYou: n ? Math.round(typY.reduce((x, v) => x + v, 0) / n) : 0, typicalYou: typY.map((v) => (n ? Math.round(v / n) : 0)) };
+        })();
         row.profile = profile(row);
         return row;
       });
@@ -937,20 +993,28 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
       const active = people.filter((p) => p.prompts > 0);
       const sum = (k, arr = people) => arr.reduce((a, p) => a + (k(p) || 0), 0);
       const fbWhere = f.members ? `WHERE user_key IN (${f.members.map(() => '?').join(',') || 'NULL'})` : '';
-      const { min: sessionMin, last: sessionLast } = sessionTimes(runsNow, actRows);
+      const dayStart = Date.parse(new Date(now + Math.round(tzMin) * 60_000).toISOString().slice(0, 10)) - Math.round(tzMin) * 60_000;
+      const { min: sessionMin, last: sessionLast, today: sessionToday } = sessionTimes(runsNow, actRows, dayStart);
       const projMap = new Map();
       for (const r of projectRows) {
         const name = r.repo || (r.folder ? r.folder : null); if (!name) continue;
         const pr = projMap.get(name) || { name, repo: Boolean(r.repo), minutes: 0, sessions: 0, people: new Set(), conversations: [] };
         const m = sessionMin.get(r.session_id) || 0;
         pr.minutes += m; pr.sessions++; pr.people.add(r.user_key);
-        pr.conversations.push({ title: r.title || null, user_key: r.user_key, minutes: Math.round(m), last: sessionLast.get(r.session_id) || null });
+        pr.conversations.push({ title: r.title || null, user_key: r.user_key, minutes: Math.round(m), today: sessionToday.get(r.session_id) || 0, last: sessionLast.get(r.session_id) || null });
         projMap.set(name, pr);
       }
+      const recentBy = new Map();
+      for (const pr of projMap.values()) for (const c of pr.conversations) {
+        const m = recentBy.get(c.user_key) || recentBy.set(c.user_key, new Map()).get(c.user_key), x = m.get(pr.name) || { name: pr.name, minutes: 0, today: 0, last: 0 };
+        x.minutes += c.minutes; x.today += c.today; x.last = Math.max(x.last, c.last || 0); m.set(pr.name, x);
+      }
+      for (const p of people) p.recent = [...(recentBy.get(p.user_key)?.values() || [])].map((x) => ({ ...x, today: Math.round(x.today * 10) / 10 })).sort((a, b) => b.last - a.last).slice(0, 3);
       const projectOfSession = new Map(projectRows.map((r) => [r.session_id, r.repo || r.folder || null]));
       const seriesOf = new Map();
       for (const r of promptRows) { const n = projectOfSession.get(r.session_id); if (!n) continue; if (!seriesOf.has(n)) seriesOf.set(n, []); seriesOf.get(n).push(promptPoint(r)); }
-      const all$ = [...projMap.values()].map((x) => ({ ...x, minutes: Math.round(x.minutes), people: [...x.people], last: Math.max(0, ...x.conversations.map((c) => c.last || 0)),
+      const byPersonOf = (cs) => { const m = new Map(); for (const c of cs) m.set(c.user_key, (m.get(c.user_key) || 0) + c.minutes); return [...m].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]); };
+      const all$ = [...projMap.values()].map((x) => ({ ...x, minutes: Math.round(x.minutes), people: [...x.people], byPerson: byPersonOf(x.conversations), last: Math.max(0, ...x.conversations.map((c) => c.last || 0)),
         series: (seriesOf.get(x.name) || []).sort((a, b) => a.t - b.t).slice(-40).map(({ inp, out, cr, cw, ...pt }) => pt), ...topConversations(x.conversations) }));
       const shown = new Set();
       if (single) for (const x of [...all$].sort((a, b) => b.last - a.last).slice(0, 6)) shown.add(x.name);
@@ -967,8 +1031,40 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
       const cal = { ...f, from: Math.min(f.from, clock() - 366 * 864e5), to: Math.max(f.to, clock() + 60_000) };
       const prevMinutes = (runsPrev ? [...runsPrev.values()].map(unionRuns) : [...prevRows.values()].map((rows) => activeSegments(rows)))
         .reduce((a, segs) => a + segs.reduce((x, [p, q]) => x + (q - p) / 60_000, 0), 0);
+      const dayOf = (t) => new Date(t + Math.round(tzMin || 0) * 60_000).toISOString().slice(0, 10);
+      const daysOf = (cs) => { const m = new Map(); for (const c of cs) if (c.last && c.minutes > 0) { const k = dayOf(c.last); m.set(k, (m.get(k) || 0) + c.minutes); } return [...m].sort((a, b) => (a[0] < b[0] ? -1 : 1)); };
+      const kw = where(f, 'e'), traitRows = await all(`SELECT e.user_key, e.session_id, e.ts, ${J('e.attrs_json', 'prompt.mode')} mode, ${J('e.attrs_json', 'prompt.images')} images, ${J('e.attrs_json', 'prompt.command')} command, ${J('e.attrs_json', 'prompt.source')} source, ${J('e.attrs_json', 'prompt.interrupted')} interrupted, ${J('e.attrs_json', 'prompt.queued')} queued, e.prompt_length len, e.prompt_id pid FROM events e WHERE e.name = 'user_prompt' AND ${kw.sql} ORDER BY e.session_id, e.ts`, kw.params);
+      const pcost = new Map((await all(`SELECT e.prompt_id pid, SUM(e.cost_usd) c FROM events e WHERE e.name = 'api_request' AND e.prompt_id IS NOT NULL AND ${kw.sql} GROUP BY e.prompt_id`, kw.params)).map((r) => [r.pid, Number(r.c) || 0]));
+      const tokRows = await all(`SELECT e.user_key, e.agent, e.model, e.ts, COALESCE(e.input_tokens, 0) fresh, COALESCE(e.cache_read, 0) rd, COALESCE(e.cache_creation, 0) wr, COALESCE(e.output_tokens, 0) out, COALESCE(CAST(${J('e.attrs_json', 'thinking_tokens')} AS INTEGER), CAST(${J('e.attrs_json', 'reasoning_tokens')} AS INTEGER), 0) think, COALESCE(e.cost_usd, 0) cost FROM events e WHERE e.name = 'api_request' AND ${kw.sql}`, kw.params);
+      const TK = ['fresh', 'read', 'write', 'output', 'thinking'], tz0 = () => ({ calls: 0, tok: Object.fromEntries(TK.map((k) => [k, 0])), cost: { fresh: 0, read: 0, write: 0, output: 0 } });
+      const tAll = tz0(), tAgent = new Map(), tModel = new Map(), tPerson = new Map(), tDay = new Map();
+      for (const r of tokRows) {
+        const t = { fresh: Number(r.fresh), read: Number(r.rd), write: Number(r.wr), output: Number(r.out), thinking: Math.min(Number(r.think) || 0, Number(r.out)) };
+        const pr = priceFor(r.model), [, pin, pout, prd] = pr || [null, 0, 0, 0];
+        const raw = { fresh: t.fresh * pin, read: t.read * prd, write: t.write * pin * 1.25, output: t.output * pout }, rs = raw.fresh + raw.read + raw.write + raw.output, c = Number(r.cost) || 0;
+        const k = rs > 0 && c > 0 ? c / rs : 1e-6;
+        for (const m of [tAll, tAgent.get(r.agent) || tAgent.set(r.agent, tz0()).get(r.agent), tModel.get(r.model || '?') || tModel.set(r.model || '?', tz0()).get(r.model || '?'), tPerson.get(r.user_key) || tPerson.set(r.user_key, tz0()).get(r.user_key), tDay.get(dayOf(Number(r.ts))) || tDay.set(dayOf(Number(r.ts)), tz0()).get(dayOf(Number(r.ts)))]) {
+          m.calls++; for (const x of TK) m.tok[x] += t[x]; for (const x of ['fresh', 'read', 'write', 'output']) m.cost[x] += raw[x] * k;
+        }
+      }
+      const tokenMix = { ...tAll, byAgent: [...tAgent].sort((a, b) => (a[0] < b[0] ? -1 : 1)), byModel: [...tModel].sort((a, b) => b[1].calls - a[1].calls || (a[0] < b[0] ? -1 : 1)), byPerson: [...tPerson].sort((a, b) => (a[0] < b[0] ? -1 : 1)), byDay: [...tDay].sort((a, b) => (a[0] < b[0] ? -1 : 1)) };
+      const LBIN = [80, 300, 1000, 4000], lbin = (n) => { const i = LBIN.findIndex((b) => n <= b); return i < 0 ? 4 : i; }, TR = ['plan', 'image', 'command', 'scheduled', 'opener', 'interrupt', 'queued'];
+      const tw = () => ({ n: 0, known: 0, len: [0, 0, 0, 0, 0], lens: [], plan: 0, image: 0, command: 0, scheduled: 0, opener: 0, interrupt: 0, queued: 0, gaps: [], tl: Object.fromEntries(TR.map((k) => [k, []])), cost: { plan: [0, 0], other: [0, 0] } });
+      const trAll = tw(), trBy = new Map(), opened = new Map();
+      for (const r of traitRows) {
+        const n = Number(r.len) || 0, prevTs = opened.get(r.session_id), first = prevTs == null; opened.set(r.session_id, Number(r.ts));
+        const has = { plan: r.mode === 'plan', image: Number(r.images) > 0, command: Number(r.command) > 0, scheduled: r.source === 'scheduled', opener: first, interrupt: Number(r.interrupted) > 0, queued: Number(r.queued) > 0 };
+        for (const t of [trAll, trBy.get(r.user_key) || trBy.set(r.user_key, tw()).get(r.user_key)]) {
+          t.n++; if (r.mode != null) { t.known++; const c = pcost.get(r.pid); if (c != null) { const b = t.cost[has.plan ? 'plan' : 'other']; b[0] += c; b[1]++; } } if (!first && Number(r.ts) - prevTs < 4 * 3600_000) t.gaps.push(Number(r.ts) - prevTs); if (n) { t.len[lbin(n)]++; t.lens.push(n); }
+          for (const k of TR) if (has[k] && (k === 'opener' || r.mode != null)) { t[k]++; if (n) t.tl[k].push(n); }
+        }
+      }
+      const medOf = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
+      const trOut = (t) => ({ n: t.n, known: t.known, len: t.len, median: medOf(t.lens), gap: medOf(t.gaps), cost: t.cost, ...Object.fromEntries(TR.map((k) => [k, t[k]])), medians: Object.fromEntries(TR.map((k) => [k, medOf(t.tl[k])])) });
+      const promptTraits = trAll.n ? { ...trOut(trAll), bins: LBIN, byPerson: [...trBy].map(([u, t]) => [u, trOut(t)]).sort((a, b) => b[1].n - a[1].n) } : null;
+      const projectTime = all$.filter((x) => x.minutes > 0).sort((a, b) => b.minutes - a.minutes).slice(0, 12).map((x) => ({ name: x.name, repo: x.repo, minutes: x.minutes, last: x.last, byPerson: x.byPerson, days: daysOf(x.conversations) }));
       return {
-        projects, recent,
+        projects, recent, projectTime, promptTraits, tokenMix, when,
         ...(core ? {} : {
           codeLines: await this.codeLines(f, tzMin, projectOf(projectRows)),
           daily: await this.days(cal, tzMin),
@@ -977,6 +1073,7 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
         headline: {
           people: people.length,
           activeMinutes: sum((p) => p.activeMinutes), prevMinutes: Math.round(prevMinutes),
+          youMinutes: sum((p) => p.work.you), agentHours: sum((p) => p.work.agentHours), scriptedMinutes: sum((p) => p.work.scripted),
           longRuns: sum((p) => p.runs.long), runPrompts: sum((p) => p.runs.prompts), smoothPrompts: sum((p) => p.runs.smooth),
           outsideMinutes: sum((p) => p.hours.outside),
           nearLimit: people.filter((p) => p.week_pct >= 80 || p.five_pct >= 80).length,
@@ -1063,7 +1160,7 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
       const src = promptSource(f);
       let rows;
       try {
-        rows = await all(`SELECT DISTINCT e.user_key, e.session_id, sc.repo, sc.folder, sc.title, s.entrypoint FROM ${src.sql} JOIN session_contexts sc ON sc.session_id = e.session_id
+        rows = await all(`SELECT DISTINCT e.user_key, e.session_id, sc.repo, sc.folder, sc.title, sc.ts, s.entrypoint FROM ${src.sql} JOIN session_contexts sc ON sc.session_id = e.session_id
           LEFT JOIN sessions s ON s.session_id = e.session_id WHERE e.up > 0`, src.params);
       } catch { return []; }
       return rows.flatMap(({ entrypoint, ...r }) => (isRun(entrypoint) ? [{ ...r, repo: null, folder: RUNS_PROJECT }]
@@ -1073,8 +1170,14 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
       const cal = { ...f, from: Math.min(f.from, clock() - 366 * 864e5), to: Math.max(f.to, clock() + 60_000) };
       return { daily: await this.days(cal, tzMin), dailyByUser: byUser ? await this.daysByUser(cal, tzMin) : [] };
     },
+    async teamDaily(f, tzMin = 0) {
+      return { daily: await this.days(f, tzMin), dailyByUser: f.user ? [] : await this.daysByUser(f, tzMin) };
+    },
     async teamLines(f, tzMin = 0) {
-      return { codeLines: await this.codeLines(f, tzMin, projectOf(await this.sessionProjects(f))) };
+      const rows = await this.sessionProjects({ ...f, from: f.from - 365 * 864e5 }), first = new Map();
+      for (const x of rows) { const k = x.repo || x.folder; if (k && x.ts && !(first.get(k) <= x.ts)) first.set(k, Number(x.ts)); }
+      const older = Math.min(Infinity, ...first.values()) < f.from, fresh = new Set(older ? [...first].filter(([, t]) => t >= f.from).map(([k]) => k) : []);
+      return { codeLines: (await this.codeLines(f, tzMin, projectOf(rows), fresh)).map((x) => (fresh.has(x.name) ? { ...x, first: first.get(x.name) } : x)) };
     },
 
     async person(f, tzMin, userKey, { parts = 'all', skip = [] } = {}) {
@@ -1085,7 +1188,9 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
       if (!row) return null;
       const now = clock();
       let rows;
-      if (rollup()) {
+      if (rollup() && !one.scope?.some((m) => !m.all) && !one.client && await workReady(S)) rows = { runs: await agentRuns(S, row.user_key, now - 90 * 86400_000, now + 60_000) };
+      else if (!one.scope?.some((m) => !m.all) && !one.client) rows = { runs: (await rawSegments({ ...one, user: row.user_key, from: now - 90 * 86400_000, to: now + 60_000 })).filter((x) => x.kind !== 'you').map((x) => ({ start: x.a, end: x.b })) };
+      else if (rollup()) {
         const w = where({ ...one, from: 0, to: 8.64e15 }, 'r', { ts: 'start_ts', org: 'r.org' });
         rows = { runs: await all(`SELECT r.start_ts AS start, r.end_ts AS "end" FROM active_run r WHERE r.end_ts >= ? AND r.start_ts < ? AND ${w.sql}`, [now - 90 * 86400_000, now + 60_000, ...w.params]) };
       } else {
@@ -1093,7 +1198,7 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
         rows = await all(`SELECT e.session_id AS session, e.ts FROM events e WHERE e.session_id IS NOT NULL AND e.name IN ('user_prompt', 'api_request', 'tool_result') AND ${w.sql}`, w.params);
       }
       const tools = (await this.tools(one)).slice(0, 8);
-      return { person: row, rhythm: rhythm(rows, { now, tz: tzMin }), tools, range: { from: f.from, to: f.to }, projects: t.projects, recent: t.recent, ...(parts === 'core' ? {} : { daily: t.daily, codeLines: t.codeLines }) };
+      return { person: row, rhythm: rhythm(rows, { now, tz: tzMin }), tools, range: { from: f.from, to: f.to }, projects: t.projects, recent: t.recent, projectTime: t.projectTime, promptTraits: t.promptTraits, tokenMix: t.tokenMix, when: t.when, ...(parts === 'core' ? {} : { daily: t.daily, codeLines: t.codeLines }) };
     },
 
     async prompts(f) {

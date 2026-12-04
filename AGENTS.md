@@ -1,6 +1,6 @@
 # Working on Puddle (for coding agents)
 
-Puddle is a Mac menu bar app that counts how someone works with their coding agents (Claude Code, Codex). Read
+Puddle is a Mac app that counts how someone works with their coding agents (Claude Code, Codex). Read
 [README.md](README.md) for what it does and [DATA.md](DATA.md) for what it may read, keep and send.
 
 ## Never
@@ -18,7 +18,7 @@ Puddle is a Mac menu bar app that counts how someone works with their coding age
   session logs, `db.js` and `rollup.js` store, `queries.js` counts) and the pages (`public/`).
 - `companion/`: the helper bundled in the app: `scan.js` finds the agents, `connections.js` keeps them connected,
   `personal.js` serves Me, `cloud.js` and `mirror.js` talk to the website after sign-in, `update.js` updates.
-- `companion-app/`: the menu bar app (Rust, Tauri).
+- `companion-app/`: the Mac app (Rust, Tauri).
 - `plugin/`: the `puddle` command and the plugin for Claude Code and Codex.
 - Adding an agent: [docs/agents.md](docs/agents.md).
 

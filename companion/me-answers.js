@@ -1,6 +1,7 @@
 import { makeQueries, parseFilters } from '../collector/queries.js';
-import { trackedRollup } from '../collector/rollup.js';
+import { readCard, tableOf, cardByName } from '../collector/cards/index.js';
 import { sqliteSql } from '../collector/sql.js';
+import { WORK_VERSION } from '../collector/worktable.js';
 import { rhythm, activeSegments } from '../collector/forecast.js';
 
 const DAY = 864e5;
@@ -35,23 +36,28 @@ export function highlights({ days, person, hours, summary, now = Date.now(), tz 
 }
 
 export function makeMeAnswers(db, { log = () => {} } = {}) {
-  const sums = trackedRollup(db, sqliteSql(db), { log: (m) => log(`me ${m}`) });
-  let ready = false;
-  let later = null;
-  const sync = async (budgetMs = 1000, most = 300) => {
-    try { ready = await sums.sync({ budgetMs, most }); } catch (e) { ready = false; log(`me summary: ${e.code || e.message}`); }
-    if (!ready && !later) later = setTimeout(() => { later = null; sync(2000, Infinity); }, 3000);
+  const ready = false;
+  const sync = async () => {};
+  const S = sqliteSql(db);
+  let top = null;
+  const topUser = () => {
+    if (top && Date.now() - top.at < 60_000) return top.u;
+    let u = null; try { u = db.prepare(`SELECT user_key FROM ${tableOf(cardByName.get('totals'))} WHERE user_key IS NOT NULL GROUP BY user_key ORDER BY SUM(prompts) DESC LIMIT 1`).get()?.user_key ?? null; } catch {}
+    if (u) top = { at: Date.now(), u }; return u;
   };
   const q = makeQueries(db, { rollup: () => ready, fast: () => false });
   const activeStmt = db.prepare(`SELECT COALESCE(SUM(CASE WHEN d < 300000 THEN d ELSE 0 END), 0) / 1000.0 secs FROM
     (SELECT ts - LAG(ts) OVER (PARTITION BY session_id ORDER BY ts) d FROM events WHERE ts >= ? AND ts < ? AND session_id IS NOT NULL)`);
   const rowsStmt = db.prepare(`SELECT session_id session, ts FROM events WHERE ts >= ? AND session_id IS NOT NULL`);
+  const workDone = () => { try { return db.prepare(`SELECT v FROM rollup_state WHERE k = 'work'`).get()?.v === String(WORK_VERSION); } catch { return false; } };
+  const runs = (from) => db.prepare(`SELECT start_ts AS start, end_ts AS "end" FROM work_seg w WHERE kind IN ('agent', 'sub') AND end_ts >= ? AND NOT EXISTS (SELECT 1 FROM excluded_sessions xs WHERE xs.session_id = w.session_id)`).all(from);
+  const agentRows = (from) => (workDone() ? { runs: runs(from).map((r) => ({ start: Number(r.start), end: Number(r.end) })) } : rowsStmt.all(from));
   const activeSecs = (from, to = Date.now() + 60_000) => activeStmt.get(from, to).secs;
   const range = (from) => ({ ...parseFilters(new URLSearchParams({ from: String(from), to: String(Date.now() + 60_000) })), user: null });
   let rhythmKept = null;
   const rhythmData = (tz, version = 0, now = Date.now()) => {
     const key = `${tz}|${version}|${Math.floor(now / 600_000)}`;
-    if (rhythmKept?.key !== key) rhythmKept = { key, r: rhythm(rowsStmt.all(now - 90 * DAY), { now, tz }) };
+    if (rhythmKept?.key !== key) rhythmKept = { key, r: rhythm(agentRows(now - 90 * DAY), { now, tz }) };
     return rhythmKept.r;
   };
   const lastHours = (now = Date.now()) => {
@@ -67,6 +73,10 @@ export function makeMeAnswers(db, { log = () => {} } = {}) {
   };
 
   return {
+    async card({ name, search, tz, user, projects }) {
+      const f = parseFilters(new URLSearchParams(search)), who = user || topUser(), m = projects ? new Map(Object.entries(projects)) : null;
+      return readCard(S, name, { from: f.from, to: f.to, tz, now: Date.now(), members: who ? [who] : [], user: null, ...(m ? { projectOf: (sid) => m.get(sid) || null } : {}) });
+    },
     async person({ search, tz, user, projects }) {
       await sync();
       const f = parseFilters(new URLSearchParams(search));

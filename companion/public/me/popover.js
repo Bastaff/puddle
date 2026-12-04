@@ -1,28 +1,32 @@
-import { hm, spark, kpiTiles, todayCard, esc } from '/you.js';
-import { CAT, liveState } from '/person.js';
+import { hm, esc } from '/you.js';
+import '/person.js';
 
 const $ = (s) => document.querySelector(s);
 const inApp = new URLSearchParams(location.search).has('app');
 const act = (cmd, fallback) => { if (inApp) location.href = '/__joule/' + cmd; else if (fallback) window.open(fallback, '_blank'); };
-addEventListener('keydown', (e) => { if (e.key === 'Escape') act('hide_popover'); });
 const j = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-const GEAR = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">' + [0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(${a} 12 12)"/>`).join('') + '<path fill-rule="evenodd" d="M12 4.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15Zm0 4.4a3.1 3.1 0 1 0 0 6.2 3.1 3.1 0 0 0 0-6.2Z"/></svg>';
-const ICON = (k) => `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">${CAT[k]?.ic || ''}</svg>`;
+const tz = () => -new Date().getTimezoneOffset();
+const svg = (body, w = 16) => `<svg viewBox="0 0 20 20" width="${w}" height="${w}" fill="currentColor" aria-hidden="true">${body}</svg>`;
+const I = {
+  me: svg('<circle cx="10" cy="6.6" r="3.6"/><path d="M3 17.2c.6-3.7 3.4-5.6 7-5.6s6.4 1.9 7 5.6c.1.6-.3 1-.9 1H3.9c-.6 0-1-.4-.9-1Z" opacity=".55"/>'),
+  team: svg('<rect x="2" y="2" width="7" height="7" rx="2.2"/><rect x="11" y="2" width="7" height="7" rx="2.2" opacity=".55"/><rect x="2" y="11" width="7" height="7" rx="2.2" opacity=".55"/><rect x="11" y="11" width="7" height="7" rx="2.2" opacity=".3"/>'),
+  gear: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">' + [0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(${a} 12 12)"/>`).join('') + '<path fill-rule="evenodd" d="M12 4.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15Zm0 4.4a3.1 3.1 0 1 0 0 6.2 3.1 3.1 0 0 0 0-6.2Z"/></svg>',
+  report: svg('<path d="M3 4.5A2.5 2.5 0 0 1 5.5 2h9A2.5 2.5 0 0 1 17 4.5v7a2.5 2.5 0 0 1-2.5 2.5H9l-4 3.5V14a2 2 0 0 1-2-2Z" opacity=".55"/><rect x="9" y="4.6" width="2" height="5" rx="1"/><circle cx="10" cy="11.6" r="1.1"/>'),
+  update: svg('<circle cx="10" cy="10" r="8" opacity=".3"/><path d="M10 4.6v7.2M6.8 8.8 10 12l3.2-3.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><rect x="6" y="14" width="8" height="2" rx="1"/>'),
+  quit: svg('<rect x="9" y="2" width="2.2" height="8" rx="1.1"/><path d="M6 5.2a6.4 6.4 0 1 0 8.2 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity=".55"/>'),
+};
 
-function sixHours(el, l, typical) {
-  if (!l?.minutes) return;
-  const W = 240, H = 58, n = l.minutes.length, slot = W / n, y = (m) => H - (Math.min(15, m) / 15) * (H - 4);
-  const hourOf = (i) => new Date(l.from + i * l.slot).getHours();
-  const bars = l.minutes.map((m, i) => { const u = (typical?.[hourOf(i)] || 0) / 4, x = i * slot;
-    return (u > 0.2 ? `<rect x="${(x + 1).toFixed(1)}" y="${y(u).toFixed(1)}" width="${(slot - 2).toFixed(1)}" height="${(H - y(u)).toFixed(1)}" rx="2" class="b-usual"/>` : '')
-      + (m > 0.2 ? `<rect x="${(x + slot * 0.2).toFixed(1)}" y="${y(m).toFixed(1)}" width="${(slot * 0.6).toFixed(1)}" height="${(H - y(m)).toFixed(1)}" rx="1.5" class="b-today"/>` : ''); }).join('');
-  const nowX = ((Date.now() - l.from) / (n * l.slot)) * W;
-  const ticks = l.minutes.map((_, i) => i).filter((i) => new Date(l.from + i * l.slot).getMinutes() === 0 && i / n > 0.07 && i / n < 0.93)
-    .map((i) => `<span style="left:${((i / n) * 100).toFixed(2)}%">${String(hourOf(i)).padStart(2, '0')}:00</span>`).join('');
-  el.innerHTML = `<div class="pp-now" style="left:${((nowX / W) * 100).toFixed(2)}%">now</div>
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="The last 6 hours, against your usual pace"><line x1="0" x2="${W}" y1="${H}" y2="${H}" class="base"/>${bars}<line x1="${nowX.toFixed(1)}" x2="${nowX.toFixed(1)}" y1="0" y2="${H}" class="now"/></svg>
-    <div class="pp-ticks">${ticks}</div>`;
-}
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') act('hide_popover');
+  if (e.metaKey && e.key === ',') { e.preventDefault(); $('#settings')?.click(); }
+  if (e.metaKey && e.key.toLowerCase() === 'q') { e.preventDefault(); act('quit'); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const rows = [...document.querySelectorAll('.pm-row:not([aria-disabled="true"])')], i = rows.indexOf(document.activeElement);
+    rows[(i + (e.key === 'ArrowDown' ? 1 : rows.length - 1) + (i < 0 && e.key === 'ArrowUp' ? 1 : 0)) % rows.length]?.focus();
+    e.preventDefault();
+  }
+  if (e.key === 'Enter' && document.activeElement?.classList.contains('pm-row')) document.activeElement.click();
+});
 
 let asked = 0;
 const fit = () => {
@@ -32,38 +36,89 @@ const fit = () => {
   asked = h; location.href = `/__joule/popover_h_${h}`;
 };
 if (inApp) document.documentElement.classList.add('pp-fit');
-let busy = false;
+
+const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const sevenFrom = () => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 6); return d.getTime(); };
+const weekBars = (time) => {
+  const got = new Map((time?.people?.[0]?.work?.days || []).map(([d, m]) => [d, m])), start = sevenFrom();
+  const days = Array.from({ length: 7 }, (_, i) => { const t = new Date(start); t.setDate(t.getDate() + i); const k = dayKey(t); return { k, m: got.get(k) || 0, today: i === 6, label: t.toLocaleDateString(undefined, { weekday: 'short' }) }; });
+  return `<span class="pm-week" title="${days.map((d) => `${d.label} ${hm(d.m)}`).join(' · ')}">${days.map((d) => `<i class="${d.today ? 'today' : !d.m ? 'z' : ''}" style="height:${d.m ? Math.max(18, Math.min(100, (d.m / 480) * 100)) : 18}%"></i>`).join('')}</span><small class="pm-per">7D</small>`;
+};
+const row = (id, icon, label, val = '', extra = '') => `<button type="button" class="pm-row" id="${id}"${extra}>${icon}<span class="pm-l">${label}</span><span class="pm-v">${val}</span></button>`;
+
+let busy = false, lastTime = null;
 async function draw() {
   if (busy) return; busy = true;
   try {
-    const tz = -new Date().getTimezoneOffset();
-    const [r, t, pop] = await Promise.all([j(`/api/me/rhythm?tz=${tz}`), j(`/api/today?tz=${tz}`), j('/api/popover')]);
-    if (!r || !t) { if (!$('#pp').children.length) $('#pp').innerHTML = '<p class="muted pp-wait">Puddle is starting…</p>'; return; }
-    const p = t.person || {}, st = liveState(p);
-    const nowHour = ((r.now + r.tz * 60_000) % 864e5) / 36e5;
-    const mix = p.mix || {}, total = Object.values(mix).reduce((a, b) => a + b, 0);
-    const kinds = Object.entries(mix).filter(([k, v]) => v && CAT[k]).sort((a, b) => b[1] - a[1]);
-    const team = pop?.connected ? `<button type="button" class="btn pp-door" id="team"${navigator.onLine ? '' : ' aria-disabled="true" title="Needs an internet connection"'}>${esc(pop.team || 'Team')}</button>`
-      : pop?.website ? '<button type="button" class="btn pp-door" id="team">Sign in</button>' : '';
-    const u = pop?.update;
+    j(`/api/card/time?tz=${tz()}&from=${sevenFrom()}`).then((x) => { if (x) { lastTime = x; const v = $('#me .pm-v'); if (v) v.innerHTML = weekBars(x); } });
+    const [t, pop, lim] = await Promise.all([j(`/api/today?tz=${tz()}`), j('/api/popover'), j('/api/card/limits')]);
+    if (!t) { if (!$('#pp').children.length) $('#pp').innerHTML = '<p class="pm-wait">Puddle is starting…</p>'; return; }
+    const p = t.person || {}, today = p.today?.minutes ?? 0, week = t.weekMinutes ?? 0;
+    const pct = lim?.people?.[0]?.week_pct;
+    const stats = [[hm(today), 'Today'], [hm(week), 'Week']].concat(pct == null ? [] : [[`${Math.round(pct)}%`, 'Limit 7D', pct >= 95 ? ' class="hot"' : '']]);
+    const u = pop?.update, off = !navigator.onLine;
+    const team = pop?.connected ? row('team', I.team, esc(pop.team || 'Team'), 'Team', off ? ' aria-disabled="true" title="Needs an internet connection"' : '')
+      : pop?.website ? row('team', I.team, 'Sign in', 'Team') : '';
     $('#pp').innerHTML = `
-      <div class="pv-bar pp-state"><span class="pv-state ${st.kind}" style="--c:${st.c}"><i></i><span>${esc(st.text)}</span></span></div>
-      ${todayCard(r.today, { typical: r.typicalDay, nowHour })}
-      <section class="kpis headline pp-week">${kpiTiles([{ label: 'This week', value: hm(r.week.minutes), unit: 'h', spark: spark(r.week.days.map((d) => d.minutes), 'var(--s1)') }])}</section>
-      ${total ? `<section class="card pp-work"><header><h2>What the agent worked on</h2></header>
-        <div class="pp-mix">${kinds.map(([k, v]) => `<i style="flex:${v};background:${CAT[k].c}"></i>`).join('')}</div>
-        <div class="pp-kinds">${kinds.slice(0, 3).map(([k, v]) => `<span style="--c:${CAT[k].c}">${ICON(k)}${esc(CAT[k].short)} <b>${Math.round((v / total) * 100)}%</b></span>`).join('')}</div></section>` : ''}
-      <div class="pp-doors"><button type="button" class="btn primary pp-door" id="me">Me</button>${team}<button type="button" class="btn pp-door pp-gear" id="settings" aria-label="Settings" title="Settings">${GEAR}</button></div>
-      ${u?.available ? `<div class="pp-upd"><span><b>New Puddle ready</b> · ${u.error ? esc(u.error) : u.status === 'installing' ? 'installing, it restarts in a moment' : 'takes a minute'}</span>${u.status === 'installing' ? '' : '<button type="button" class="btn" id="upd">Install</button>'}</div>` : ''}
-      <div class="pp-brand"><img src="/brand/icon.svg" width="15" height="15" alt=""><b>Puddle</b>${u?.current ? `<small>${esc(u.current)}</small>` : ''}</div>`;
-    const day = $('#you-day'); if (day) { day.classList.add('pp-six'); sixHours(day, t.last6, r.typicalDay); }
+      <div class="pm-head" style="--n:${stats.length}">${stats.map(([v, l, c = '']) => `<div${c}><b>${v}</b><span>${l}</span></div>`).join('')}</div>
+      ${row('me', I.me, 'Me', lastTime ? weekBars(lastTime) : '')}
+      ${team}
+      ${u?.available ? `<div class="pm-sep"></div>${u.status === 'installing' ? row('upd', I.update, 'Installing update…', '', ' aria-disabled="true"') : row('upd', I.update, 'Install update', esc(u.latest || ''))}` : ''}
+      <div class="pm-sep"></div>
+      ${row('settings', I.gear, 'Settings…', '<kbd>⌘,</kbd>')}
+      ${row('report', I.report, 'Report a problem…')}
+      ${row('quit', I.quit, 'Quit Puddle', '<kbd>⌘Q</kbd>')}`;
     fit();
     $('#me').onclick = () => act('open_me', '/');
     if ($('#team')) $('#team').onclick = (e) => { if (e.currentTarget.getAttribute('aria-disabled') === 'true') return; act(pop.connected ? 'open_dashboard' : 'open_settings', pop.connected ? '/go?to=team' : null); };
     $('#settings').onclick = () => act(pop?.connected ? 'open_account' : 'open_settings', '/mac');
-    if ($('#upd')) $('#upd').onclick = async () => { await fetch('/api/update/install', { method: 'POST', headers: { 'x-puddle': '1' } }).catch(() => {}); draw(); setTimeout(draw, 4000); };
+    $('#report').onclick = () => act('open_report', '/mac#report');
+    $('#quit').onclick = () => act('quit');
+    if ($('#upd') && u.status !== 'installing') $('#upd').onclick = async () => { await fetch('/api/update/install', { method: 'POST', headers: { 'x-puddle': '1' } }).catch(() => {}); draw(); setTimeout(draw, 4000); };
   } finally { busy = false; }
 }
 window.puddleRefresh = draw;
 draw();
 setInterval(() => { if (document.visibilityState === 'visible') draw(); }, 30_000);
+
+const ORANGE = '#eb6834', GREY = '#8e8e93';
+const PULSE = [1, 0.35];
+let sent = '';
+function frame(text, byHour, kind, dark, nowI, glow) {
+  const S = 2, H = 18, font = `500 ${13 * S}px -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  x.font = font;
+  const tw = Math.ceil(x.measureText(text).width / S);
+  const W = tw + 2;
+  c.width = W * S; c.height = H * S;
+  const ink = dark ? '#ffffff' : '#000000';
+  const base = kind === 'off' ? GREY : ink;
+  x.scale(S, S);
+  x.globalAlpha = kind === 'away' ? 0.6 : kind === 'off' ? 0.9 : dark ? 1 : 0.85;
+  x.font = font.replace(`${13 * S}px`, '13px'); x.fillStyle = base; x.textBaseline = 'alphabetic';
+  x.fillText(text, 1, 12);
+  const slot = tw / 24;
+  byHour.forEach((m, i) => {
+    const on = m > 0 || (kind === 'work' && i === nowI), h = on ? Math.max(1.2, Math.min(3.4, (m / 50) * 3.4)) : 0.8;
+    const lit = kind === 'work' && i === nowI;
+    x.save();
+    if (lit) { x.globalAlpha = glow; x.fillStyle = ORANGE; }
+    else { x.globalAlpha *= on ? 1 : 0.3; x.fillStyle = base; }
+    const hh = lit ? Math.max(h, 2.4) : h;
+    x.beginPath(); x.roundRect(1 + i * slot, H - 0.4 - hh, Math.max(0.6, slot * 0.7), hh, 0.4); x.fill();
+    x.restore();
+  });
+  return c.toDataURL('image/png').split(',')[1].replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+window.trayTick = async (dark) => {
+  const t = await j(`/api/today?tz=${tz()}`);
+  const p = t?.person;
+  if (!p) return;
+  const kind = globalThis.TeamCards?.presence(p).kind || 'off';
+  const text = hm(p.today?.minutes ?? 0), byHour = p.today?.byHour || t.byHour || [], nowI = new Date().getHours();
+  const key = [dark, kind, text, nowI, byHour.join()].join('|');
+  if (key === sent) return;
+  const frames = kind === 'work' ? PULSE.map((g) => frame(text, byHour, kind, dark, nowI, g)) : [frame(text, byHour, kind, dark, nowI, 1)];
+  sent = key;
+  if (inApp) location.href = `/__joule/tray_${frames.join('.')}`;
+};

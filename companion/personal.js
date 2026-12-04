@@ -37,7 +37,7 @@ async function perfRoute(req, res, home) {
 
 const HELPER_VERSION = (() => { try { return fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'VERSION'), 'utf8').trim() || null; } catch { return null; } })() || `dev-${Date.now()}`;
 
-export function startPersonal({ home, port = 4601, log = () => {}, listen = true, share = null, shareNext = null, layout = null, site = null, onError = () => {} } = {}) {
+export function startPersonal({ home, port = 4601, log = () => {}, listen = true, share = null, shareNext = null, layout = null, site = null, onError = () => {}, onData = () => {} } = {}) {
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   const store = openDb(path.join(home, 'personal.db'));
   for (const f of ['personal.db', 'personal.db-wal', 'personal.db-shm']) try { fs.chmodSync(path.join(home, f), 0o600); } catch {}
@@ -45,7 +45,7 @@ export function startPersonal({ home, port = 4601, log = () => {}, listen = true
   const clients = new Set();
   let pending = null;
   let version = 0, saved = null;
-  const notify = () => { version++; saved?.changed(); if (pending) return; pending = setTimeout(() => { pending = null; for (const r of clients) r.write(`event: update\ndata: ${Date.now()}\n\n`); }, 500); };
+  const notify = () => { version++; saved?.changed(); try { onData(); } catch {} if (pending) return; pending = setTimeout(() => { pending = null; for (const r of clients) r.write(`event: update\ndata: ${Date.now()}\n\n`); }, 500); };
   const local = makeBackfill(store.db, { home, notify, log });
   local.startup();
   let soon = null, settle = null;
@@ -109,7 +109,7 @@ fetch('/api/app-signout', { method: 'POST', headers: { 'x-puddle': '1' } }).then
         await site.signOut();
         return json(res, 200, { next: `http://127.0.0.1:${port - 1}/?app` });
       }
-      if (p.startsWith('/__joule/')) { res.writeHead(204); return res.end(); }
+      if (/^\/__(joule|puddle)\//.test(p)) { res.writeHead(204); return res.end(); }
       if (p === '/api/perf' && req.method === 'POST') return perfRoute(req, res, home);
       if (p === '/api/theme') return themeRoute(req, res, home, json);
       if (p === '/go') {
@@ -117,7 +117,7 @@ fetch('/api/app-signout', { method: 'POST', headers: { 'x-puddle': '1' } }).then
         if (to === 'team') {
           const { r: n, why } = site ? await reach(site.nav()) : {};
           if (why && site?.mac?.().connected) { res.writeHead(302, { location: `/?${why}=1` }); return res.end(); }
-          const t = n?.data?.teams?.find((x) => x.canView); to = t ? `/?team=${t.id}` : '/team/new';
+          const t = n?.data?.teams?.find((x) => x.canView); to = t ? (t.slug ? `/team/${t.slug}` : `/?team=${t.id}`) : '/team/new';
         }
         const next = (to.startsWith('/') && !to.startsWith('//') ? to : '/') + (to.includes('?') ? '&' : '?') + 'app=' + encodeURIComponent(`http://127.0.0.1:${port}/`) + '&theme=' + readTheme(home);
         const { r, why } = site ? await reach(site.link(next)) : {};
@@ -148,6 +148,14 @@ fetch('/api/app-signout', { method: 'POST', headers: { 'x-puddle': '1' } }).then
         return store.addFeedback(JSON.parse(b || '{}')) ? json(res, 200, { ok: true }) : json(res, 400, {});
       }
       if (p === '/api/mac') return site?.mac ? json(res, 200, site.mac()) : json(res, 404, { error: 'not available' });
+      if ((p === '/api/report/preview' || p === '/api/report/send') && req.method === 'POST') {
+        if (!trusted(req)) return json(res, 403, { error: 'forbidden' });
+        if (!site?.report) return json(res, 404, { error: 'not available' });
+        if (p === '/api/report/preview') return json(res, 200, await site.report.preview());
+        let b = ''; for await (const c of req) { b += c; if (b.length > 8192) return json(res, 413, { error: 'too big' }); }
+        let body = {}; try { body = JSON.parse(b || '{}'); } catch {}
+        return json(res, 200, await site.report.send(body));
+      }
       if (p === '/api/popover') {
         const m = site?.mac?.() || {}, nav = lastNav || null;
         return json(res, 200, { connected: Boolean(m.connected), website: Boolean(m.website), team: nav?.teams?.[0]?.name || null, update: site?.update?.() || null });
@@ -164,15 +172,25 @@ fetch('/api/app-signout', { method: 'POST', headers: { 'x-puddle': '1' } }).then
         if (req.method !== 'GET') return json(res, 409, { error: 'Not available in the personal view' });
         const f = parseFilters(url.searchParams);
         const tz = Number(url.searchParams.get('tz')) || 0;
+        if (p.startsWith('/api/card/')) {
+          const name = p.slice(10), user = url.searchParams.get('user');
+          if (name === 'limits') { const pl = site?.plan ? planNow(Object.values(site.plan())) : null; return json(res, 200, { people: pl ? [{ user_key: null, plan: pl, five_pct: pl.five_pct, week_pct: pl.week_pct }] : [] }); }
+          if (name === 'work') return json(res, 200, site?.mine ? site.mine(f.from, user) : { projectTime: [], recent: [] });
+          const sp = new URLSearchParams(url.searchParams); sp.sort();
+          const r = await me.ask({ kind: 'card', name, search: sp.toString(), tz, user, projects: name === 'lines' && site?.projects ? site.projects() : null });
+          return r?.building ? json(res, 503, { building: true }) : r ? json(res, 200, r) : json(res, 404, { error: 'not found' });
+        }
         switch (p) {
           case '/api/live': return json(res, 200, { ...(await q.live(f)), health: { ...(await q.health()), recovery: backfill.status(), demo: false, hosted: true } });
           case '/api/team': return json(res, 200, (await q.team({ ...f, user: null }, tz)));
+          case '/api/catchup': { const rd = thread.reading(); return json(res, 200, { reading: rd && rd.total >= 10e6 ? rd : null, sending: site?.sending?.() || null }); }
           case '/api/person': {
             const sp = new URLSearchParams(url.searchParams); sp.sort();
             const projects = site?.projects ? site.projects() : null;
             const { r, stale } = await answer(`person|${sp}`, { kind: 'person', search: sp.toString(), tz, user: url.searchParams.get('user'), projects });
             if (!r) return json(res, 404, { error: 'not found' });
             if (site?.work) r.projects = site.work(f.from);
+            if (site?.mine && !r.projectTime?.length && !r.recent?.length) Object.assign(r, site.mine(f.from, r.person?.user_key));
             const pl = site?.plan ? planNow(Object.values(site.plan())) : null;
             if (pl) Object.assign(r.person, { plan: pl, five_pct: pl.five_pct, week_pct: pl.week_pct });
             res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', ...(stale ? { 'x-puddle-stale': String(stale), 'access-control-expose-headers': 'x-puddle-stale' } : {}) });

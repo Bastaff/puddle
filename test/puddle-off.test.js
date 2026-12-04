@@ -32,3 +32,19 @@ test('off on a Mac that never connected changes nothing, not even the spacing', 
   const home = setup(), before = files(home);
   try { run(home, 'off'); assert.deepEqual(files(home), before); } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test('connect through the Mac: agents send to Puddle on this Mac with a local key, never the website key', async () => {
+  const { agentConnections } = await import('../companion/connections.js');
+  const home = setup();
+  try {
+    run(home, 'connect', { PUDDLE_TOKEN: 'jl_websitekey', PUDDLE_URL: 'https://puddle.example', PUDDLE_INGEST: 'http://127.0.0.1:4600', PUDDLE_INGEST_TOKEN: 'pl_localkey' });
+    const [claude, codex] = files(home), env = JSON.parse(claude).env;
+    assert.equal(env.OTEL_EXPORTER_OTLP_ENDPOINT, 'http://127.0.0.1:4600');
+    assert.equal(env.OTEL_EXPORTER_OTLP_HEADERS, 'Authorization=Bearer pl_localkey');
+    assert.match(codex, /endpoint = "http:\/\/127\.0\.0\.1:4600\/v1\/logs"/); assert.match(codex, /Bearer pl_localkey/);
+    assert.ok(!claude.includes('jl_websitekey') && !codex.includes('jl_websitekey'), 'the website key stays out of the agents\' files');
+    assert.deepEqual(agentConnections({ home, token: 'pl_localkey', url: 'http://127.0.0.1:4600' }), { 'claude-code': 'connected', codex: 'connected' });
+    run(home, 'connect', { PUDDLE_TOKEN: 'jl_websitekey', PUDDLE_URL: 'https://puddle.example' });
+    assert.deepEqual(agentConnections({ home, token: 'pl_localkey', url: 'http://127.0.0.1:4600' }), { 'claude-code': 'stale', codex: 'stale' }, 'a Mac still sending to the website: stale, so Puddle reconnects it by itself');
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

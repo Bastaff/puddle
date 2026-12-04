@@ -1,4 +1,4 @@
-const q = new URLSearchParams(location.search), team = q.get('team'), demo = q.get('demo') === '1', name = q.get('p') || '';
+const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search), team = q.get('team'), demo = q.get('demo') === '1', name = q.get('p') || '';
 const RANGES = { '1d': ['1D', 1], '7d': ['7D', 7], '30d': ['30D', 30], '90d': ['90D', 90] };
 const PER = 25;
 let range = RANGES[q.get('range')] ? q.get('range') : '7d', data = null, sel = q.get('c') || null, cpage = 0;

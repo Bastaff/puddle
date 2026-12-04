@@ -5,7 +5,6 @@ const LOOSE = new Set(['scratch', 'home', 'chats']);
 
 const params = new URLSearchParams(location.search);
 const MODE = params.has('app') ? 'app' : 'web';
-const DASHBOARD = 'http://127.0.0.1:4500/';
 const logo = (size) => `<img class="mark" src="/brand/icon.svg" width="${size}" height="${size}" alt="">`;
 const LOGO = logo(12);
 const native = (cmd) => { if (MODE !== 'web') location.href = '/__joule/' + cmd; };
@@ -47,7 +46,7 @@ const pick = ({ key, on, ico, title, sub, multi = true }) => `
     ${ico}<span class="txt"><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span><span class="tick" aria-hidden="true"></span>
   </button>`;
 
-const tile = ({ lbl, num = null, line = '', pic = '', ico = '', cls = '', t = 0 }) => `<div class="tile land ${cls}" style="--t:${t}s">${ico}<div class="lbl">${esc(lbl)}</div>${num == null ? '' : `<div class="big">${esc(num)}</div>`}<div class="line">${esc(line)}</div>${pic}</div>`;
+const tile = ({ lbl = '', num = null, unit = '', per = '', line = '', pic = '', ico = '', cls = '', t = 0 }) => `<div class="tile land ${cls}" style="--t:${t}s">${ico}${per ? `<b class="per">${esc(per)}</b>` : ''}${lbl ? `<div class="lbl">${esc(lbl)}</div>` : ''}${num == null ? '' : `<div class="big">${esc(num)}${unit ? `<span class="unit">${esc(unit)}</span>` : ''}</div>`}<div class="line">${esc(line)}</div>${pic}</div>`;
 const ghosts = (k) => '<div class="tile blank" aria-hidden="true"></div>'.repeat(k);
 
 function screen({ lbl = '', q, hint = '', body, next = 'Continue', back = true, nextDisabled = false }) {
@@ -86,7 +85,7 @@ async function scanning(fresh = false) {
   $('#app').innerHTML = `<section class="screen tiles">
     <div class="lbl">Step 1</div>
     <h1 id="scan-title">Looking for agents</h1>
-    <p class="hint" id="scan-hint">Settings only. Never what you typed.</p>
+    <p class="hint" id="scan-hint">Looking at your agents' settings.</p>
     <div class="hl" id="found">${ghosts(4)}</div>
   </section>`;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -104,15 +103,20 @@ async function scanning(fresh = false) {
   for (const g of spots.slice(found.length)) { g.classList.add('gone'); setTimeout(() => g.remove(), reduced ? 0 : 450); }
   $('#scan-title').textContent = found.length ? `Found ${found.length}` : 'No agents yet';
   if (!found.length) { $('#scan-hint').textContent = 'Install Claude Code or Codex. Puddle will notice.'; return wayOn(false); }
-  await wait(1800);
-  if (state.step === 'scan') { await save(); go(after('scan')); }
+  const places = state.scan.places.filter((p) => !LOOSE.has(p.type) && p.sessions > 0).sort((a, b) => b.sessions - a.sessions);
+  const nameOf = (p) => (p.type === 'owner' ? p.label.split('/').pop() : p.label.split('/').filter(Boolean).pop() || p.label);
+  if (places.length) box.insertAdjacentHTML('afterend', `<section class="card found-list"><header><h2>${places.length} project${places.length === 1 ? '' : 's'}</h2></header><div class="rows">${places.map((p) =>
+    `<div class="row"><span class="nm">${esc(nameOf(p))}</span><span class="tl">${(p.tools || []).map((t) => globalThis.PuddleAgents.mark(t, 14) || '').join('')}</span><span class="n">${p.sessions.toLocaleString()}</span></div>`).join('')}</div></section>`);
+  $('#app .screen').insertAdjacentHTML('beforeend', '<div class="go"><button class="next" id="next" type="button">Continue</button></div>');
+  $('#next').onclick = async () => { if (state.step !== 'scan') return; await save(); go(after('scan')); };
 }
 
 function agentTile(t) {
   const mine = state.scan.sessions.filter((s) => s.tool === t), kind = new Map(state.scan.places.map((p) => [p.key, p.type]));
   const proj = new Set(mine.filter((s) => !LOOSE.has(kind.get(s.place))).map((s) => s.place)).size;
-  return tile({ ico: icon(t), lbl: globalThis.PuddleAgents.agent(t).name, num: mine.length.toLocaleString(),
-    line: proj ? `sessions · ${proj} project${proj === 1 ? '' : 's'}` : `session${mine.length === 1 ? '' : 's'}` });
+  const n = mine.length;
+  return tile({ cls: 'agent', ico: `<span class="mk">${globalThis.PuddleAgents.mark(t, 28) || icon(t)}</span>`, lbl: globalThis.PuddleAgents.agent(t).name, num: n.toLocaleString(), unit: n === 1 ? 'conversation' : 'conversations',
+    line: proj ? `in ${proj} project${proj === 1 ? '' : 's'}` : '' });
 }
 
 function teamRows() {
@@ -129,7 +133,7 @@ function team() {
   const inv = state.invite;
   for (const a of state.scan.accounts) state.team[a.key] = true;
   const rows = realAccounts().map((a, i) => tile({ cls: 'small', ico: icon(a.tool), lbl: globalThis.PuddleAgents.agent(a.tool).name, line: a.org || a.plan || 'account', t: 0.1 + i * 0.12 }));
-  screen({ lbl: 'Invite', q:`Join ${esc(inv.team)}?`, hint: `${esc(inv.team)} sees all your Claude Code and Codex work on this Mac, your earlier work included. Time and counts only. Never your words.`,
+  screen({ lbl: 'Invite', q:`Join ${esc(inv.team)}?`, hint: `${esc(inv.team)} sees your time, tokens, tools and projects, your earlier work included.`,
     body: rows.join('') || '<p class="foot">Nothing yet. Your work shows up as soon as you use Claude Code or Codex.</p>',
     next: inv.real ? `Join ${esc(inv.team)}` : 'Continue', back: false });
   $('#app .screen').insertAdjacentHTML('beforeend', '<button class="linkish" id="decline" type="button">Not now</button>');
@@ -147,60 +151,86 @@ function team() {
   };
 }
 
-const SIZES = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
-const short = (x) => { for (const [v, s] of SIZES) if (x >= v) return (x / v).toFixed(x / v < 10 ? 1 : 0).replace(/\.0$/, '') + s; return String(Math.round(x)); };
-const SCALE = [[90000, 'novel', 'novels'], [300, 'page', 'pages']];
-function worth(tokens) {
-  const w = tokens * 0.75;
-  for (const [per, one, many] of SCALE) if (w >= per) { const x = w / per, k = x < 100 ? Math.round(x) : Number(x.toPrecision(2)); return `≈ ${k.toLocaleString()} ${k === 1 ? one : many}’ worth`; }
-  return 'through your agents';
+const PARTS = [['Night', 0, 6], ['Morning', 6, 12], ['Afternoon', 12, 18], ['Evening', 18, 24]];
+const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+const dayOf = (s) => new Date(`${s}T12:00:00`);
+const dmy = (d) => `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+const hh = (h) => String(h).padStart(2, '0');
+const meTile = (title, big, line, pic) => `<div class="me-t"><h2>${title}</h2><div class="big">${big}</div><div class="line">${line}</div><div class="pic">${pic}</div></div>`;
+
+function streakTile(days) {
+  const on = new Set(days.filter((d) => d[1] > 0).map((d) => d[0]));
+  if (!on.size) return null;
+  const first = dayOf([...on].sort()[0]), today = new Date(); today.setHours(12, 0, 0, 0);
+  const start = new Date(Math.min(first, today - 27 * 864e5)), list = [];
+  for (const d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) list.push(dayKey(d));
+  let run = 0; for (let i = list.length - 1; i >= 0 && on.has(list[i]); i--) run++;
+  if (!run && on.has(list.at(-2))) for (let i = list.length - 2; i >= 0 && on.has(list[i]); i--) run++;
+  const lead = (start.getDay() + 6) % 7;
+  const cells = '<i class="none"></i>'.repeat(lead) + list.map((s, i) => `<i class="${i === list.length - 1 && on.has(s) ? 'now' : run >= 3 && on.has(s) && i >= list.length - 1 - run ? 'run' : on.has(s) ? 'on' : ''}"></i>`).join('');
+  const [title, big, line] = run >= 3 ? ['Streak', `${run}<small>days in a row</small>`, `${on.size} days since ${dmy(first)}`]
+    : on.size >= 2 ? ['Your days', `${on.size}<small>days</small>`, `since ${dmy(first)}`]
+    : ['Your days', 'Day 1', dayKey(first) === dayKey(today) ? 'your first day with agents' : `with your agents, ${dmy(first)}`];
+  return meTile(title, big, line, `<div class="days">${cells}</div>`);
 }
-const hourName = (h) => `${String(h).padStart(2, '0')}:00`;
-const NIGHT = new Set(['Night owl', 'Evening hacker']);
-const rnd = (i) => { const x = Math.sin(i * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
-const BOOK = ['var(--s1)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s7)', 'var(--s2)', 'var(--s6)'];
-const shelf = () => `<div class="pic shelf">${Array.from({ length: 22 }, (_, i) =>
-  `<i class="grow" style="--d:${(i * 0.03).toFixed(2)}s;--h:${(58 + rnd(i) * 42).toFixed(0)}%;--c:${BOOK[(i * 3) % BOOK.length]}"></i>`).join('')}</div>`;
-function dial(by, peak, night) {
-  const max = Math.max(...by, 1);
-  const spokes = by.map((v, h) => {
-    const a = (h / 24) * 2 * Math.PI + Math.PI / 2, r0 = 30, r1 = r0 + 6 + (v / max) * 36, c = Math.cos(a), si = Math.sin(a);
-    return `<line class="pop${h === peak ? ' peak' : ''}" style="--d:${(h * 0.02).toFixed(2)}s" x1="${(75 + r0 * c).toFixed(1)}" y1="${(75 + r0 * si).toFixed(1)}" x2="${(75 + r1 * c).toFixed(1)}" y2="${(75 + r1 * si).toFixed(1)}"/>`;
-  }).join('');
-  const orb = night ? '<path class="moon" d="M80 60a15 15 0 1 0 9 24 12 12 0 0 1-9-24z"/>' : '<circle class="sun" cx="75" cy="75" r="13"/>';
-  return `<svg class="dial" viewBox="0 0 150 150" aria-hidden="true">${spokes}${orb}</svg>`;
+
+function hoursTile(heat, minutes) {
+  if (!heat || minutes < 120) return null;
+  const total = heat.flat().reduce((a, v) => a + v, 0);
+  if (!total) return null;
+  const by = Array.from({ length: 12 }, (_, i) => heat.reduce((a, r) => a + r[i * 2] + r[i * 2 + 1], 0)), max = Math.max(...by);
+  const [who, from, to, v] = PARTS.map(([nm, x, y]) => [nm, x, y, heat.reduce((a, r) => a + r.slice(x, y).reduce((c, d) => c + d, 0), 0)]).sort((x, y) => y[3] - x[3])[0];
+  const bars = by.map((x, i) => `<i class="${i * 2 >= from && i * 2 < to ? 'hi' : ''}" style="height:${x ? Math.max(8, (x / max) * 100) : 0}%"></i>`).join('');
+  return meTile('Your hours', who, `${Math.round((v / total) * 100)}% of your work, ${hh(from)}–${hh(to)}`,
+    `<div class="hours">${bars}</div><div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>`);
 }
-const squares = (vals) => { const max = Math.max(...vals, 1);
-  return `<div class="pic sq">${vals.map((v, i) => `<i class="pop${i === vals.length - 1 ? ' today' : ''}" style="--d:${(i * 0.02).toFixed(2)}s;--o:${v ? Math.round(45 + (v / max) * 55) : 0}%"></i>`).join('')}</div>`; };
-const bars = (vals) => { const max = Math.max(...vals, 1), top = vals.indexOf(max);
-  return `<div class="pic bars">${vals.map((v, i) => `<i class="grow${i === top ? ' peak' : ''}" style="--d:${(i * 0.018).toFixed(3)}s;--h:${Math.max(4, (v / max) * 100).toFixed(0)}%"></i>`).join('')}</div>`; };
-function highlightTiles(h, t0) {
-  const out = [], last = (h.last28 || []).slice(-28);
-  if (h.tokens > 0) out.push({ lbl: 'Tokens', num: short(h.tokens), line: worth(h.tokens), pic: shelf() });
-  if (h.persona && h.peakHour != null) out.push({ lbl: 'Busiest hour', num: hourName(h.peakHour), line: h.persona, pic: dial(h.byHour || Array(24).fill(0), h.peakHour, NIGHT.has(h.persona)) });
-  if (h.streak?.current >= 2) out.push({ lbl: 'On a roll', num: h.streak.current, line: `days in a row · best ${h.streak.best}`, pic: last.length ? squares(last) : '' });
-  if (h.bestDay?.prompts) out.push({ lbl: 'Biggest day', num: h.bestDay.prompts.toLocaleString(), line: `prompts · ${new Date(h.bestDay.day + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}`, pic: last.length ? bars(last) : '' });
-  return out.map((c, i) => tile({ ...c, t: t0 + i * 0.35 }));
+
+function crewTile() {
+  const count = new Map();
+  for (const s of state.scan?.sessions || []) count.set(s.tool, (count.get(s.tool) || 0) + 1);
+  const list = [...count].sort((a, b) => b[1] - a[1]), total = list.reduce((a, x) => a + x[1], 0);
+  if (!total) return null;
+  const A = globalThis.PuddleAgents;
+  const rows = list.slice(0, 3).map(([id, k]) => `<div>${A.mark(id, 14)}<b style="--c:${A.color(id)};width:${(k / list[0][1]) * 70}%"></b><span>${k.toLocaleString()}</span></div>`).join('');
+  return meTile('Your agents', `${total.toLocaleString()}<small>conversation${total === 1 ? '' : 's'}</small>`, `${list.length === 1 ? 'all in' : 'mostly'} ${esc(A.agent(list[0][0]).name)}`, `<div class="crew">${rows}</div>`);
 }
-async function reveal(began, reduced) {
-  let h = null;
-  for (let i = 0; i < 5; i++) {
-    h = await fetch(`/api/highlights?tz=${-new Date().getTimezoneOffset()}`).then((r) => r.json()).catch(() => null);
-    if (h?.tokens > 0 || state.step !== 'done') break;
-    await new Promise((r) => setTimeout(r, 900));
-  }
+
+function codeTile(lines) {
+  const o = lines?.people?.[0]?.output;
+  if (!o || o.added < 100) return null;
+  const top = (lines.codeLines || []).filter((p) => p.name && p.name !== 'Other').sort((a, b) => b.added - a.added)[0];
+  const t = o.added + o.removed;
+  return meTile('Code', `${n(o.added)}<small>lines written</small>`, top ? `most in ${esc(top.name.split('/').pop())}` : 'with your agents',
+    `<div class="split"><i class="a" style="flex:${o.added / t}"></i><i class="r" style="flex:${o.removed / t}"></i></div><div class="key"><span>+${n(o.added)}</span><span>−${n(o.removed)}</span></div>`);
+}
+
+async function reveal() {
   const box = $('#hl');
-  if (state.step !== 'done' || !box) return;
-  const list = h ? highlightTiles(h, reduced ? 0 : Math.max(0, 1.3 - (performance.now() - began) / 1000)) : [];
-  if (!list.length) return box.remove();
-  box.innerHTML = list.join('');
+  if (!box) return;
+  const now = Date.now(), qs = `from=${now - 365 * 864e5}&to=${now + 60_000}&tz=${-new Date().getTimezoneOffset()}`;
+  const get = (c) => fetch(`/api/card/${c}?${qs}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  let last = '';
+  for (let i = 0; i < 40 && state.step === 'done' && box.isConnected; i++) {
+    const [time, rhythm, lines] = await Promise.all([get('time'), get('rhythm'), get('lines')]);
+    const p = time?.people?.[0], days = p?.work?.days || [];
+    const tiles = [streakTile(days), hoursTile(rhythm?.people?.[0]?.rhythm?.heat, p?.work?.you || 0), crewTile(), codeTile(lines)].filter(Boolean);
+    const html = tiles.join('');
+    if (html !== last && box.isConnected) {
+      last = html;
+      box.className = `hl n${tiles.length}`;
+      box.innerHTML = html;
+      box.closest('.allset')?.classList.toggle('bare', !tiles.length);
+    }
+    if (tiles.length === 4) break;
+    await new Promise((r) => setTimeout(r, 1500));
+  }
 }
 
 function done() {
   const began = performance.now(), reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const agents = [...new Set(state.scan.accounts.map((a) => a.tool))].map((t) => globalThis.PuddleAgents.agent(t).name);
-  const restartHtml = agents.length ? `<div class="restart"><b>Restart ${esc(agents.join(' and '))} once</b>
-      <small>Your past work is in. New work shows up live after that.</small></div>` : '';
+  const tools = [...new Set(state.scan.accounts.map((a) => a.tool))], past = (state.scan.sessions || []).length > 0;
+  const restartHtml = tools.length ? `<div class="restart"><div class="say"><b>Restart your agents once</b><small>${past ? 'Your past work is in. ' : ''}New work shows up live after that.</small></div>
+      <div class="marks">${tools.slice(0, 4).map((t) => `<span>${globalThis.PuddleAgents.mark(t, 16)}</span>`).join('')}${tools.length > 4 ? `<span>+${tools.length - 4}</span>` : ''}</div></div>` : '';
   const sparks = Array.from({ length: 28 }, (_, i) => {
     const a = i * (360 / 28) + Math.random() * 10 - 5, d = 80 + Math.random() * 80, sz = 6 + Math.random() * 6;
     const col = ['#fff', '#ffd66b', '#ffe3d1'][i % 3];
@@ -211,15 +241,15 @@ function done() {
   $('#app').innerHTML = `<section class="screen tiles allset">
     <div class="burst" aria-hidden="true"><i class="wave"></i><i class="wave"></i>${sparks}
       <div class="ring full"><svg viewBox="0 0 52 52" width="42" height="42"><path class="check" d="M14 27l8 8 16-18"/></svg></div></div>
-    <h1>${state.joined ? `You joined ${esc(state.joined.team.name)}` : 'All set'}</h1>
-    <p class="hint">${state.joined ? 'They see all your agent work, your earlier work included. ' : ''}Puddle lives in your menu bar (✱).</p>
+    <h1${state.joined ? ' class="long"' : ''}>${state.joined ? `You joined ${esc(state.joined.team.name)}` : 'All set'}</h1>
+    <p class="hint">${state.joined ? 'They see your time, tokens, tools and projects, your earlier work included. ' : ''}Puddle lives in your menu bar (✱).</p>
     ${restartHtml}
-    <div class="hl" id="hl">${ghosts(4)}</div>
-    <div class="go">${state.solo ? '' : '<button class="next soft" id="share" type="button">Share</button>'}<button class="next" id="next" type="button">Open Me</button></div>
+    ${past ? `<div class="hl n4" id="hl">${'<div class="me-t blank"></div>'.repeat(4)}</div>` : ''}
+    <div class="go">${state.solo || !past ? '' : '<button class="next soft" id="share" type="button">Share</button>'}<button class="next" id="next" type="button">Open Me</button></div>
   </section>`;
   const r = $('.burst').getBoundingClientRect(), cheer = $('.cheer');
   cheer.style.setProperty('--cx', `${r.left + r.width / 2}px`); cheer.style.setProperty('--cy', `${r.top + r.height / 2}px`);
-  reveal(began, reduced);
+  reveal();
   const finish = (sharing = false) => { if (MODE === 'app') return handOff(sharing); go('menubar'); window.open(ME, '_blank'); };
   $('#next').onclick = () => finish();
   if ($('#share')) $('#share').onclick = async (e) => {
@@ -234,7 +264,7 @@ function pairing() {
   $('#app').innerHTML = `<section class="screen center">
     <div class="ring full"><div>${logo(36)}</div></div>
     <h1>Turn on Puddle?</h1>
-    <p class="hint">It counts how you use Claude Code and Codex on this Mac. Never your prompts or code.</p>
+    <p class="hint">It shows how you use your coding agents on this Mac.</p>
     <p class="hint" id="err" style="color:var(--s2)"></p>
     <div class="go"><button class="next" id="next" type="button">Turn on</button></div>
     <button class="linkish" id="notnow" type="button">Not now</button>
@@ -256,11 +286,10 @@ const post = (u, body) => fetch(u, { method: 'POST', headers: { 'content-type': 
   .then(async (r) => ({ ok: r.ok, d: await r.json().catch(() => ({})) }));
 function connectFirst(prefill = '') {
   $('#steps').hidden = true;
-  $('#app').innerHTML = `<section class="screen tiles">
+  $('#app').innerHTML = `<section class="screen tiles connect">
     <div class="lbl">Welcome</div>
     <h1>Sign in to Puddle</h1>
     <p class="hint" id="hint">We email you a 6-digit code. No password.</p>
-    <div class="peek" aria-hidden="true"><div class="hl">${ghosts(4)}</div></div>
     <form id="f" class="ask"><input id="email" type="email" autocomplete="email" placeholder="Your email" aria-label="Your email" value="${esc(prefill)}" required>
       <button class="next" id="next">Send code</button>
       <button class="linkish" id="solo" type="button">Use without an account</button></form>
@@ -331,10 +360,10 @@ function handOff(sharing = false) {
     cheer.classList.add('leave');
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) cheer.animate([{ clipPath: `circle(150vmax ${at})` }, { clipPath: `circle(0px ${at})` }], { duration: 550, easing: 'cubic-bezier(.7, 0, .3, 1)', fill: 'forwards' });
   }, 950);
-  setTimeout(() => native('onboarding_done'), 1500);
+  setTimeout(() => { document.body.classList.add('leaving'); native('onboarding_done'); }, 1500);
 }
 
-const ME = 'http://127.0.0.1:4601/';
+const ME = `http://127.0.0.1:${Number(location.port) + 1}/`;
 
 async function menubar() {
   if (state.step !== 'menubar') return;

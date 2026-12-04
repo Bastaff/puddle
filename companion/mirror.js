@@ -8,7 +8,7 @@ const COLS = { prompt_id: 'prompt.id', tool_name: 'tool_name', duration_ms: 'dur
   cache_read: 'cache_read_tokens', cache_creation: 'cache_creation_tokens', cost_usd: 'cost_usd', prompt_length: 'prompt_length', decision: 'decision' };
 
 export const SENT = new Set(['event.sequence', 'recovered_from', 'cost_estimated', 'speed', 'entrypoint', 'app.entrypoint', 'terminal.type',
-  'app.version', 'user.country', 'added', 'removed', 'agent.name', 'agent_type', 'plugin.name', 'skill.name', 'mcp_server.name', 'hook_name',
+  'app.version', 'user.country', 'added', 'removed', 'agent.name', 'agent.id', 'agent_type', 'plugin.name', 'skill.name', 'mcp_server.name', 'hook_name',
   'query_source', 'total_tokens', 'ttft_ms', 'context_window', 'effort', 'num_non_blocking_error', 'source', 'status_code', 'error_type', 'trigger']);
 
 const WINDOW = 90 * 86400_000;
@@ -30,12 +30,13 @@ export function toOtlp(rows, tz = Intl.DateTimeFormat().resolvedOptions().timeZo
   }) }] }] };
 }
 
-export function startMirror({ dir, cloud, log = () => {}, every = 30_000, orgOf = () => null }) {
+export function startMirror({ dir, cloud, log = () => {}, every = 30_000, orgOf = () => null, gap = 5_000 }) {
   const stateFile = path.join(dir, 'mirror.json');
-  let busy = false;
+  let busy = false, ran = 0, soon = null, again = false;
   const tick = async () => {
-    if (busy || !cloud.connected() || !fs.existsSync(path.join(dir, 'personal.db'))) return;
-    busy = true;
+    if (busy) { again = true; return; }
+    if (!cloud.connected() || !fs.existsSync(path.join(dir, 'personal.db'))) return;
+    busy = true; ran = Date.now();
     try {
       const who = cloud.signInKey?.() || cloud.email?.() || null;
       const V = 4;
@@ -50,11 +51,25 @@ export function startMirror({ dir, cloud, log = () => {}, every = 30_000, orgOf 
           if (r.status !== 200) { log(`mirror: local website said ${r.status}`); break; }
           last = rows[rows.length - 1].id;
           fs.writeFileSync(stateFile, JSON.stringify({ last, who, v: V }));
+          if (rows.length < BATCH) break;
         }
       } finally { db.close(); }
-    } catch (e) { log(`mirror: ${e.message}`); } finally { busy = false; }
+    } catch (e) { log(`mirror: ${e.message}`); } finally { busy = false; if (again) { again = false; nudge(); } }
   };
+  const nudge = () => { if (soon) return; soon = setTimeout(() => { soon = null; tick(); }, Math.max(1000, ran + gap - Date.now())); soon.unref?.(); };
   const t = setInterval(tick, every); t.unref?.();
   setTimeout(tick, 5_000).unref?.();
-  return { tick, stop: () => clearInterval(t) };
+  let most = 0;
+  const progress = () => {
+    if (!cloud.connected() || !fs.existsSync(path.join(dir, 'personal.db'))) return null;
+    try {
+      const who = cloud.signInKey?.() || cloud.email?.() || null;
+      let last = 0; try { const st = JSON.parse(fs.readFileSync(stateFile, 'utf8')); if (st.who === who && st.v === 4) last = st.last || 0; } catch {}
+      const db = new DatabaseSync(path.join(dir, 'personal.db'), { readOnly: true });
+      let left = 0; try { left = Number(db.prepare('SELECT COUNT(*) n FROM events WHERE id > ? AND session_id IS NOT NULL AND ts >= ?').get(last, Date.now() - WINDOW).n) || 0; } finally { db.close(); }
+      most = left ? Math.max(most, left) : 0;
+      return most >= 2000 && left ? { done: most - left, total: most } : null;
+    } catch { return null; }
+  };
+  return { tick, nudge, progress, stop: () => { clearInterval(t); clearTimeout(soon); } };
 }

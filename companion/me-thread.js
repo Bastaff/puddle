@@ -20,7 +20,7 @@ export function meThread({ file, log = () => {} }) {
   const start = () => {
     worker = new Worker(new URL(import.meta.url), { workerData: { meAnswers: true, file } });
     worker.unref();
-    worker.on('message', (m) => { if (m.log) return log(m.log); const w = waiting.get(m.id); if (!w) return; waiting.delete(m.id); if (m.error) w.no(new Error(m.error)); else w.ok(m.r); });
+    worker.on('message', (m) => { if (m.log) return log(m.log); const w = waiting.get(m.id); if (!w) return; waiting.delete(m.id); const all = Date.now() - w.at; if (all > 1000) log(`me ${w.kind} took ${all} ms (${m.ms ?? '?'} ms counting)`); if (m.error) w.no(new Error(m.error)); else w.ok(m.r); });
     worker.on('error', (e) => { log(`me thread: ${e.message}`); for (const w of waiting.values()) w.no(e); waiting.clear(); });
     worker.on('exit', () => { worker = null; for (const w of waiting.values()) w.no(new Error('me thread stopped')); waiting.clear(); });
   };
@@ -29,7 +29,7 @@ export function meThread({ file, log = () => {} }) {
       if (closed) return Promise.reject(new Error('closed'));
       if (!worker) start();
       const id = ++n;
-      return new Promise((ok, no) => { waiting.set(id, { ok, no }); worker.postMessage({ id, job }); });
+      return new Promise((ok, no) => { waiting.set(id, { ok, no, at: Date.now(), kind: job.name || job.kind }); worker.postMessage({ id, job }); });
     },
     close() { closed = true; try { worker?.postMessage({ close: true }); } catch {} setTimeout(() => worker?.terminate(), 1000).unref?.(); },
   };

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { ADAPTERS } from '../companion/agents/index.js';
 import { Agents } from '../collector/agents.js';
 import { scan } from '../companion/scan.js';
@@ -35,6 +36,29 @@ const FIXTURES = {
     ]);
     write(path.join(home, '.codex', 'session_index.jsonl'), [{ id: 'cx-1', thread_name: 'API pagination' }]);
     return { titled: { 'cx-1': ['API pagination', 'index'] }, untitled: [], plans: 1 };
+  },
+  antigravity: (home) => {
+    const cwd = path.join(home, 'code', 'app'); fs.mkdirSync(cwd, { recursive: true });
+    const agDir = path.join(home, '.gemini', 'antigravity');
+    fs.mkdirSync(agDir, { recursive: true });
+    const db = new DatabaseSync(path.join(agDir, 'conversation_summaries.db'));
+    db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER DEFAULT 0, agent_name TEXT)');
+    const uri = JSON.stringify([`file://${cwd}`]);
+    db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?)').run('ag-1', 'Auth middleware', uri, '', 0, '');
+    db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?)').run('ag-2', '', uri, '', 0, '');
+    db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?)').run('ag-sub', 'Subagent run', uri, 'ag-1', 1, 'research');
+    db.close();
+    write(path.join(agDir, 'brain', 'ag-1', '.system_generated', 'logs', 'transcript.jsonl'), [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: T(25), content: SECRET },
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: T(24), model: 'gemini-4-hydrogen-medium', input_tokens: 1000, cache_read_tokens: 0, output_tokens: 100 },
+    ]);
+    write(path.join(agDir, 'brain', 'ag-2', '.system_generated', 'logs', 'transcript.jsonl'), [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: T(15), content: SECRET },
+    ]);
+    write(path.join(agDir, 'brain', 'ag-sub', '.system_generated', 'logs', 'transcript.jsonl'), [
+      { step_index: 0, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: T(20), model: 'gemini-4-hydrogen-medium' },
+    ]);
+    return { titled: { 'ag-1': ['Auth middleware', 'generated'] }, untitled: ['ag-2'] };
   },
 };
 

@@ -1,3 +1,4 @@
+import { workSchema, refreshWork, fillWork } from './worktable.js';
 import { fastSchema, unmarkSession, unmarkUser, pqSession, pqUser, pfRefresh, promptIdsOf } from './fast.js';
 
 export const QUARTER = 900_000;
@@ -62,6 +63,7 @@ CREATE INDEX IF NOT EXISTS event_rollup_user_bucket ON event_rollup(user_key, bu
 CREATE INDEX IF NOT EXISTS event_rollup_session_bucket ON event_rollup(session_id, bucket);
 CREATE INDEX IF NOT EXISTS event_rollup_bucket ON event_rollup(bucket);
 CREATE TABLE IF NOT EXISTS rollup_state (k TEXT PRIMARY KEY, v TEXT);
+${workSchema(dialect)}
 CREATE TABLE IF NOT EXISTS active_run (
   user_key TEXT, session_id TEXT NOT NULL, org TEXT, start_ts ${BIG} NOT NULL, end_ts ${BIG} NOT NULL, n ${BIG} NOT NULL
 );
@@ -92,7 +94,7 @@ function insertGrouped(S, cond) {
 export async function rebuildRollup(S) {
   await S.run(`DELETE FROM event_rollup`);
   await S.run(`DELETE FROM event_day_done`);
-  await S.run(`DELETE FROM rollup_state WHERE k = 'pq'`);
+  await S.run(`DELETE FROM rollup_state WHERE k IN ('pq', 'work')`);
   await S.run(insertGrouped(S, '1 = 1'));
   await S.run(`DELETE FROM active_run`);
   await S.run(insertRuns(S, '1 = 1'));
@@ -204,7 +206,7 @@ export function sqliteRollup(db, S) {
 
 const MARK = (row) => `INSERT INTO rollup_dirty (session_id, user_key, bucket) SELECT s, u, b FROM (SELECT ${row}.session_id s, CASE WHEN ${row}.session_id IS NULL THEN ${row}.user_key END u, CAST(${row}.ts AS INTEGER) - CAST(${row}.ts AS INTEGER) % ${QUARTER} b) x
   WHERE NOT EXISTS (SELECT 1 FROM rollup_dirty d WHERE COALESCE(d.session_id, '') = COALESCE(x.s, '') AND COALESCE(d.user_key, '') = COALESCE(x.u, '') AND d.bucket = x.b)`;
-const TRIGGERS = [
+export const TRIGGERS = [
   ['rollup_dirty_ins2', `AFTER INSERT ON events BEGIN ${MARK('NEW')}; END`],
   ['rollup_dirty_del2', `AFTER DELETE ON events BEGIN ${MARK('OLD')}; END`],
   ['rollup_dirty_upd2', `AFTER UPDATE ON events BEGIN ${MARK('OLD')}; ${MARK('NEW')}; END`],
@@ -221,6 +223,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS rollup_dirty_key ON rollup_dirty (COALESCE(ses
     for (const old of ['rollup_dirty_ins', 'rollup_dirty_del', 'rollup_dirty_upd']) db.exec(`DROP TRIGGER IF EXISTS ${old}`);
     for (const [name, body] of TRIGGERS) db.exec(`CREATE TRIGGER IF NOT EXISTS ${name} ${body}`);
     for (const t of ['rollup_dirty', 'event_rollup', 'active_run', 'prompt_rollup', 'task_rollup']) db.exec(`DELETE FROM ${t}`);
+    db.exec(`DELETE FROM rollup_state WHERE k = 'work'`);
     db.exec(`INSERT OR IGNORE INTO rollup_dirty (session_id, user_key, bucket) SELECT DISTINCT session_id, CASE WHEN session_id IS NULL THEN user_key END, CAST(ts AS INTEGER) - CAST(ts AS INTEGER) % ${QUARTER} FROM events`);
     db.prepare(`INSERT INTO rollup_state (k, v) VALUES ('version', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`).run(String(ROLLUP_VERSION));
   });
@@ -232,17 +235,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS rollup_dirty_key ON rollup_dirty (COALESCE(ses
       for (let i = 0; i === 0 || Date.now() - began < budget; i++) {
         if (i) await new Promise((r) => setTimeout(r, pauseMs));
         const t0 = Date.now();
+        let keys = [];
         const more = tx(() => {
           const rows = next.all(step);
           if (!rows.length) return false;
-          R.refresh(rows.map((r) => ({ session_id: r.session_id, user_key: r.user_key, bucket: Number(r.bucket) })));
+          keys = rows.map((r) => ({ session_id: r.session_id, user_key: r.user_key, bucket: Number(r.bucket) }));
+          R.refresh(keys);
           done.run(rows.at(-1).id);
           return rows.length === step;
         });
+        for (const [sid, since] of tailsOf(keys)) await refreshWork(S, sid, since);
         if (Date.now() - t0 > slowMs) log(`summary step held the database ${Date.now() - t0} ms`);
         if (!more) break;
       }
-      return Number(waiting.get().n) === 0;
+      const left = Number(waiting.get().n);
+      if (!left) for (let i = 0; Date.now() - began < budget; i++) { if (i) await new Promise((r) => setTimeout(r, pauseMs)); if (await fillWork(S, { most: 20 })) break; }
+      return left === 0;
     },
   };
 }

@@ -1,0 +1,32 @@
+import { grouped, num, byUser, people } from './count.js';
+
+export const catOf = (t) => (/^(Read|Grep|Glob|LS|NotebookRead)$/.test(t) ? 'read' : /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(t) ? 'edit'
+  : /^(Bash|BashOutput|KillShell|KillBash|Monitor)$/.test(t) ? 'run' : /^(WebFetch|WebSearch)$/.test(t) ? 'web'
+  : /^(Agent|Task|Skill|Workflow)$/.test(t) ? 'agent' : /^mcp(__|_tool$)/.test(String(t)) ? 'mcp' : 'other');
+const CATS = ['read', 'edit', 'run', 'web', 'agent', 'mcp', 'other'];
+
+export default {
+  name: 'tools',
+  version: 2,
+  consumes: ['tool_result', 'tool_decision'],
+  columns: { org: 'TEXT', tool_name: 'TEXT', calls: 'BIG', fails: 'BIG', asks: 'BIG', ask_rejects: 'BIG', accepted: 'BIG', rejected: 'BIG', last_fail: 'BIG', last_ask: 'BIG', last_rej: 'BIG' },
+  fold: grouped((e) => (e.name === 'tool_result' || e.name === 'tool_decision' ? { tool_name: e.tool_name ?? null } : null), (e) => {
+    if (e.name === 'tool_result') return Number(e.success) === 0 ? { calls: 1, fails: 1, last_fail: e.ts } : { calls: 1, fails: 0 };
+    const user = String(e.a.source || '').startsWith('user'), rej = String(e.decision || '').includes('reject');
+    return { asks: user ? 1 : 0, ask_rejects: user && rej ? 1 : 0, accepted: /accept/i.test(e.decision || '') ? 1 : 0, rejected: /accept/i.test(e.decision || '') ? 0 : 1, last_ask: user ? e.ts : null, last_rej: user && rej ? e.ts : null };
+  }, { max: ['last_fail', 'last_ask', 'last_rej'] }),
+  async read(S, q) {
+    const w = q.where('c');
+    const rows = await S.all(`SELECT c.user_key, tool_name tool, SUM(calls) calls, SUM(fails) fails, SUM(asks) asks, SUM(ask_rejects) rej, MAX(last_fail) last_fail, MAX(last_ask) last_ask, MAX(last_rej) last_rej FROM ${q.table} c WHERE ${w.sql} GROUP BY 1, 2 ORDER BY 1, 2`, w.params);
+    return { people: people(byUser(rows), (list) => {
+      const mix = Object.fromEntries(CATS.map((c) => [c, 0]));
+      for (const r of list) if (num(r.calls)) mix[r.tool == null ? 'other' : catOf(r.tool)] += num(r.calls);
+      const used = list.filter((r) => num(r.calls) > 0).map((r) => ({ tool: r.tool || 'unknown', calls: num(r.calls), fails: num(r.fails), lastFail: num(r.last_fail) || null }));
+      return {
+        mix,
+        toolList: [...used].sort((a, b) => b.calls - a.calls).slice(0, 8).map((r) => ({ tool: r.tool, calls: r.calls, failures: r.fails })),
+        toolStats: used, asksBy: list.filter((r) => num(r.asks) > 0).map((r) => ({ tool: r.tool, n: num(r.asks), rej: num(r.rej), lastAsk: num(r.last_ask) || null, lastRej: num(r.last_rej) || null })),
+      };
+    }) };
+  },
+};

@@ -1,6 +1,6 @@
 # Which checks a change needs
 
-Test what the change can break, nothing more. The full suite (`npm test`) is for releases. Some checks below exist only in the full, private repository; they say so.
+Test what the change can break, nothing more. The full suite (`npm test`) is for releases.
 
 ```
 npm run test:changed             # picks the tests for what you changed, says why, runs them
@@ -15,25 +15,19 @@ check by hand.
 
 | You changed | Run | Also |
 |---|---|---|
-| Words only: docs, README, CHANGELOG, comments in Markdown | nothing | |
-| How a page looks: `collector/public/*.css`, card markup, chart drawing (`layout.js`, `shape.js`, `craft.js`, `person.js`, `prompts.js`, `you.js`, `calendar.js`, `lines.js`) | `npm run test:changed` (the page tests, about 9 files, including Me while the Mac is busy) | look at it in Puddle Dev. Full repository: `npm run test:layout` (about 10 min): the team page and Me at 7 widths in packed and freely placed layouts; Me again with the Mac-only parts (work and lines shipped, from `test/me-mac-data.js`) at 7, 30 and 90 days; and arranging Me by mouse, keys and on a phone. Then `npm run layout:sheet` |
-| What a page fetches or does (`app.js`, `person.js`, `bar.js`) | `npm run test:changed` | Look at it in Puddle Dev (full repository: also the local website) |
+| Words only: docs, README, CHANGELOG | nothing | |
+| How a page looks: `collector/public/*.css`, card markup, chart drawing (`layout.js`, `shape.js`, `craft.js`, `person.js`, `prompts.js`, `you.js`, `calendar.js`, `lines.js`) | `npm run test:changed` (the page tests) | Look at it in Puddle Dev |
+| What a page fetches or does (`app.js`, `person.js`, `bar.js`) | `npm run test:changed` | Look at it in Puddle Dev |
 | The Mac app (`companion-app/`) | no JS tests | `cargo check`, then `npm run dev:app` and use it |
 | The helper (`companion/*.js`) | `npm run test:changed` | `npm run dev:app`: it isn't done until Puddle Dev runs it |
 | The engine: reading logs, storing, counting (`collector/*.js`) | `npm run test:changed` (most of the suite: everything counts through it) | Speed, below, if it touches queries |
-| The website (`service/`, full repository only) | `npm run test:changed` | |
 | What leaves the Mac (`companion/mirror.js`, `cloud.js`, `DATA.md`) | `npm run test:changed` | Read `DATA.md` against the change |
 | `package.json`, test helpers, `scripts/test.mjs` | `npm test` (everything) | |
-| A release | `npm test` (everything) | the maintainers' release steps |
 
 ## Speed
 
-A change meant to make Puddle faster, or one to `collector/queries.js`, `sql.js`, `db.js`, `rollup.js` or
-`service/database.js`:
-
-1. `npm run test:changed`.
-2. Full repository: `npm run bench:real` before and after (`--code committed` for before), and an entry in the speed
-   history, filled in a few days after it ships.
+A change meant to make Puddle faster, or one to `collector/queries.js`, `sql.js`, `db.js` or `rollup.js`: run
+`npm run test:changed`, and `node scripts/bench-mac.mjs` before and after.
 
 ## Rules
 

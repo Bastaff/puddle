@@ -35,7 +35,7 @@ test('a trait most of the team shares is said once for the team, not on every li
 test('demo personas come out as the people they were written to be', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cu-insights-'));
   const now = Date.parse('2026-10-14T13:00:00Z');
-  const demo = makeDemo(path.join(dir, 'demo.db'), { now: () => now });
+  const demo = makeDemo(path.join(dir, 'demo.db'), { now: () => now, firstDays: 40 });
   try {
     const t = await demo.queries().team({ from: now - 7 * 86400_000, to: now + 60_000 }, 60);
     const line = Object.fromEntries(t.people.map((p) => [p.name, p.profile.line]));

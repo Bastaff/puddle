@@ -2,31 +2,37 @@
   const SIZES = ['s', 'm', 'l', 'full'], LABEL = { s: 'S', m: 'M', l: 'L', full: 'Full' };
   const PAGES = {
     team: [
-      { id: 'people', title: 'Team', sizes: ['l', 'full'], size: 'l' },
-      { id: 'issues', title: 'Needs a look', sizes: ['s', 'm', 'l'], size: 's' },
-      { id: 'prompts', title: 'Prompt by prompt', sizes: ['m', 'l', 'full'], size: 'full' },
-      { id: 'map', title: 'Where the team is', sizes: ['s', 'm'], size: 'm' },
-      { id: 'models', title: 'Models · effort · client', sizes: ['s', 'm'], size: 'm' },
-      { id: 'recent', title: 'Active Projects', sizes: ['s', 'm', 'l', 'full'], size: 'm' },
-      { id: 'lines', title: 'Code changes', sizes: ['m', 'l', 'full'], size: 'm' },
-      { id: 'calendar', title: 'Tokens per day', sizes: ['s', 'm', 'l', 'full'], size: 'full' },
-      { id: 'features', title: 'Features in use', sizes: ['m', 'l', 'full'], size: 'full' },
+      { id: 'people', title: 'Team', sizes: ['m', 'l'], size: 'l', at: [0, 0, 4, 2] },
+      { id: 'when', title: 'When', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 2, 2, 1] },
+      { id: 'what', title: 'Work', sizes: ['s', 'm', 'l'], size: 'l', at: [2, 2, 2, 2] },
+      { id: 'issues', title: 'Needs a look', sizes: ['s', 'm', 'l'], size: 's', at: [0, 3, 1, 1] },
+      { id: 'map', title: 'Where', sizes: ['s', 'm'], size: 's', at: [1, 3, 1, 1] },
+      { id: 'prompts', title: 'Prompts', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 4, 2, 1] },
+      { id: 'tokens', title: 'Tokens', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 4, 2, 1] },
+      { id: 'code', title: 'Code', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 5, 2, 1] },
+      { id: 'models', title: 'Models', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 5, 2, 1] },
+      { id: 'plugins', title: 'Plugins', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 6, 2, 1] },
     ],
     person: [
-      { id: 'shipped', title: 'Shipped', sizes: ['s', 'm', 'l'], size: 's' },
-      { id: 'squares', title: 'Days', sizes: ['s', 'm', 'l'], size: 's' },
-      { id: 'leverage', title: 'Leverage', sizes: ['s', 'm', 'l'], size: 's' },
-      { id: 'handsoff', title: 'Hands-off', sizes: ['s', 'm', 'l'], size: 's' },
-      { id: 'today', title: 'Today', sizes: ['s', 'm', 'l'], size: 'm' },
-      { id: 'agent', title: 'You and the agent', sizes: ['s', 'm', 'l'], size: 'm' },
-      { id: 'built', title: 'What you built', sizes: ['s', 'm', 'l'], size: 'm' },
-      { id: 'week', title: 'Your week', sizes: ['s', 'm', 'l'], size: 'm' },
-      { id: 'flags', title: 'Needs a look', sizes: ['s', 'm', 'l'], size: 'm' },
+      { id: 'limits', title: 'Limits', sizes: ['s', 'm', 'l'], size: 's', narrow: 10, at: [0, 0, 1, 1] },
+      { id: 'flags', title: 'Needs a look', sizes: ['s', 'm', 'l'], size: 'm', narrow: 10, at: [1, 0, 3, 1] },
+      { id: 'today', title: 'Today', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 1, 2, 1] },
+      { id: 'when', title: 'When', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 1, 2, 1] },
+      { id: 'what', title: 'Work', sizes: ['s', 'm', 'l'], size: 'l', at: [0, 2, 2, 2] },
+      { id: 'prompts', title: 'Prompting', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 2, 2, 1] },
+      { id: 'friction', title: 'Friction', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 3, 2, 1] },
+      { id: 'convos', title: 'Conversations', sizes: ['s', 'm', 'l'], size: 'l', at: [0, 4, 2, 2] },
+      { id: 'steps', title: 'Agent steps', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 4, 2, 1] },
+      { id: 'tokens', title: 'Tokens', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 5, 2, 1] },
+      { id: 'code', title: 'Code', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 6, 2, 1] },
+      { id: 'models', title: 'Models', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 6, 2, 1] },
+      { id: 'week', title: 'Usual week', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 7, 2, 1] },
+      { id: 'plugins', title: 'Plugins', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 7, 2, 1] },
     ],
   };
-  const TILES = { person: true };
+  const TILES = { person: true, team: true };
 
-  const VERSION = { person: 3 };
+  const VERSION = { person: 4, team: 6 };
   function normalize(saved, page) {
     const cards = PAGES[page] || [], ids = cards.map((c) => c.id), byId = new Map(cards.map((c) => [c.id, c]));
     const v = VERSION[page] || 1, raw = saved && typeof saved === 'object' ? saved : {};
@@ -39,6 +45,7 @@
     if (!TILES[page]) return { v, order, size, hidden };
     const pos = {};
     for (const id of order) if (okPos(s.pos?.[id])) pos[id] = s.pos[id].slice();
+    if (!Object.keys(pos).length && !s.size && cards.every((c) => okPos(c.at))) for (const id of order) pos[id] = byId.get(id).at.slice();
     if (!Object.keys(pos).length) { const p = place(order.map((id) => ({ id, size: size[id] })), COLS); for (const id of order) pos[id] = [p[id].c, p[id].r, p[id].w, p[id].h]; }
     for (const id of order) if (!pos[id]) { const [w, h] = UNIT[size[id]] || UNIT.s; pos[id] = [...spot(taken(pos, order.filter((x) => pos[x])), w, h), w, h]; }
     settle(pos, order.filter((id) => !hidden.includes(id)));
@@ -87,7 +94,7 @@
     return out;
   }
 
-  const COLS = 4, MAXH = 2;
+  const COLS = 4, MAXH = 2, COL = 16;
   const kind = (w, h) => (w <= 1 ? 's' : h >= 2 ? 'l' : 'm');
   const okPos = (p) => Array.isArray(p) && p.length === 4 && p.every(Number.isInteger) && p[0] >= 0 && p[2] >= 1 && p[0] + p[2] <= COLS && p[1] >= 0 && p[1] < 60 && p[3] >= 1 && p[3] <= MAXH;
   function rise(at) {
@@ -115,13 +122,33 @@
     return pos;
   }
   function flow(list, cols) {
-    const out = {}, occ = new Set();
-    for (const { id, w: w0, h } of list) {
-      const w = Math.min(cols, w0);
-      let at = null;
-      for (let r = 0; !at; r++) for (let c = 0; c + w <= cols && !at; c++) if (cells([c, r, w, h]).every((k) => !occ.has(k))) at = [c, r];
-      out[id] = { c: at[0], r: at[1], w, h };
-      for (const k of cells([at[0], at[1], w, h])) occ.add(k);
+    const out = {}, occ = new Set(), gaps = new Set();
+    const queue = list.map((x) => { const min = Math.min(cols, x.min || 1); return { ...x, min, w: Math.min(cols, Math.max(x.w, min)) }; });
+    const open = (k) => !occ.has(k) && !gaps.has(k);
+    const put = (x, c, r, w) => { out[x.id] = { c, r, w, h: x.h }; for (const k of cells([c, r, w, x.h])) occ.add(k); };
+    for (let r = 0; queue.length; ) {
+      const c = [...Array(cols).keys()].find((x) => open(`${r},${x}`));
+      if (c == null) { r++; continue; }
+      const span = (h) => { let n = 0; while (c + n < cols && cells([c + n, r, 1, h]).every(open)) n++; return n; };
+      const same = (x) => span(x.h) >= Math.min(x.w, 2), i = same(queue[0]) ? 0 : [queue.findIndex(same), queue.findIndex((x) => span(x.h) >= x.min)].find((n) => n >= 0) ?? -1;
+      if (i < 0) { for (let x = c; x < cols && open(`${r},${x}`); x++) gaps.add(`${r},${x}`); continue; }
+      const [x] = queue.splice(i, 1);
+      put(x, c, r, Math.min(x.w, span(x.h)));
+    }
+    const empty = (c, r, w, h) => c >= 0 && c + w <= cols && cells([c, r, w, h]).every((k) => !occ.has(k));
+    const grow = (p, c, r, w, h) => { Object.assign(p, { c, r, w, h }); for (const k of cells([c, r, w, h])) occ.add(k); };
+    const rows = Math.max(0, ...Object.values(out).map((p) => p.r + p.h));
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      if (occ.has(`${r},${c}`)) continue;
+      let n = 0; while (c + n < cols && !occ.has(`${r},${c + n}`)) n++;
+      const ps = Object.values(out);
+      const left = ps.find((p) => p.c + p.w === c && p.r <= r && r < p.r + p.h && empty(c, p.r, n, p.h));
+      const right = !left && ps.find((p) => p.c === c + n && p.r <= r && r < p.r + p.h && empty(c, p.r, n, p.h));
+      const above = !left && !right && ps.find((p) => p.r + p.h === r && p.c === c && p.w === n && p.h < MAXH);
+      if (left) grow(left, left.c, left.r, left.w + n, left.h);
+      else if (right) grow(right, c, right.r, right.w + n, right.h);
+      else if (above) grow(above, above.c, above.r, above.w, above.h + 1);
+      c += n - 1;
     }
     return out;
   }
@@ -137,7 +164,11 @@
 
   function mount(page, grid, { before = null, save = null, load = null, onShow = () => {}, onChange = () => {}, onDone = () => {}, onResize = () => {} } = {}) {
     const cards = PAGES[page], byId = new Map(cards.map((c) => [c.id, c]));
-    let state = normalize(local.read()[page], page), arranging = false, saveTimer = null, edited = false;
+    const pinQ = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search), pinList = pinQ.has('embed') && pinQ.get('show');
+    const pinned = pinList && pinList.split(',').map((x) => { const [id, rest = ''] = x.split(':'), [s, at] = rest.split('@'); return [id, s || undefined, at && /^\d+\.\d+$/.test(at) ? at.split('.').map(Number) : null]; }).filter(([id]) => byId.has(id));
+    if (pinned) { load = null; save = null; }
+    let state = pinned ? normalize({ v: VERSION[page], order: pinned.map(([id]) => id), size: Object.fromEntries(pinned.filter(([, s]) => s)), pos: Object.fromEntries(pinned.filter(([id]) => byId.get(id).at).map(([id, s, at]) => { const a = byId.get(id).at; return [id, [...(at || a.slice(0, 2)), ...(UNIT[s] || a.slice(2))]]; })), hidden: cards.map((c) => c.id).filter((id) => !pinned.some(([x]) => x === id)) }, page)
+      : normalize(local.read()[page], page), arranging = false, saveTimer = null, edited = false;
     const tiles = Boolean(TILES[page]);
     grid.classList.add('lgrid'); grid.classList.toggle('tgrid', tiles);
 
@@ -161,7 +192,12 @@
     };
     const tray = Object.assign(document.createElement('div'), { className: `lay-tray${tiles ? ' top' : ''}` }); tray.hidden = true; tray.setAttribute('role', 'region'); tray.setAttribute('aria-label', 'Hidden cards');
     if (tiles) grid.before(tray); else document.body.append(tray);
-    const size = (id) => (tiles && state.pos?.[id] ? kind(state.pos[id][2], state.pos[id][3]) : state.size[id]);
+    let flowed = {};
+    const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const room = () => { const cs = getComputedStyle(grid); return { w: grid.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), gap: parseFloat(cs.columnGap) || 0 }; };
+    const colPx = (n) => { const { w, gap } = room(); return (w - (n - 1) * gap) / n; };
+    const minW = (id) => { const c = byId.get(id); return (c?.sizes || ['s']).includes('s') && colPx(cols) >= (c?.narrow ?? COL) * rem() ? 1 : 2; };
+    const size = (id) => (tiles && flowed[id] && !arranging ? kind(flowed[id].w, flowed[id].h) : tiles && state.pos?.[id] ? kind(state.pos[id][2], state.pos[id][3]) : state.size[id]);
     const SPECIAL = ['lay-ghost', 'lay-slot', 'lay-target'];
     const head = (c) => !c.dataset.card && !SPECIAL.some((k) => c.classList.contains(k)) && !c.hidden;
     btn.onclick = () => (arranging ? stop() : start());
@@ -197,9 +233,13 @@
       paintTray();
     }
     let cols = 0;
-    const count = () => { const cs = getComputedStyle(grid); return (tiles && parseInt(cs.getPropertyValue('--cols'), 10)) || cs.gridTemplateColumns.split(' ').filter(Boolean).length || 1; };
+    const count = () => {
+      if (tiles) { let n = COLS; while (n > 2 && colPx(n) < COL * rem()) n--; return n; }
+      return getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length || 1;
+    };
     function fill() {
       cols = count();
+      if (tiles && grid.style.getPropertyValue('--cols') !== String(cols)) grid.style.setProperty('--cols', String(cols));
       const shown = els().filter((c) => byId.has(c.dataset.card) && visible(c.dataset.card) && !c.hidden).sort((a, b) => state.order.indexOf(a.dataset.card) - state.order.indexOf(b.dataset.card));
       if (tiles) return tile(shown);
       const spans = pack(shown.map((c) => ({ id: c.dataset.card, size: state.size[c.dataset.card] })), cols);
@@ -225,19 +265,23 @@
       soon();
     }
     const isWide = () => cols >= COLS;
+    const auto = {};
     function tile(shown) {
       const heads = [...grid.children].filter(head);
       heads.forEach((c, i) => { c.style.gridColumn = '1 / -1'; c.style.gridRow = String(i + 1); });
       grid.style.gridTemplateRows = heads.length ? `repeat(${heads.length}, auto)` : '';
-      const ids = shown.map((c) => c.dataset.card), P = state.pos;
-      const at = isWide() ? (arranging ? (x) => x : rise)(Object.fromEntries(ids.map((id) => [id, { c: P[id][0], r: P[id][1], w: P[id][2], h: P[id][3] }])))
-        : flow([...ids].sort((a, b) => P[a][1] - P[b][1] || P[a][0] - P[b][0]).map((id) => ({ id, w: P[id][2], h: P[id][3] })), cols);
+      const ids = shown.map((c) => c.dataset.card), P = state.pos, hOf = (id) => (arranging ? P[id][3] : Math.min(P[id][3], auto[id] || P[id][3]));
+      const at = isWide() ? (arranging ? (x) => x : rise)(Object.fromEntries(ids.map((id) => [id, { c: P[id][0], r: P[id][1], w: P[id][2], h: hOf(id) }])))
+        : flow([...ids].sort((a, b) => P[a][1] - P[b][1] || P[a][0] - P[b][0]).map((id) => ({ id, w: P[id][2], h: hOf(id), min: minW(id) })), cols);
+      const was = Object.fromEntries(ids.map((id) => [id, size(id)]));
+      flowed = isWide() ? {} : at;
+      const resized = ids.filter((id) => size(id) !== was[id]);
       for (const c of els()) {
         const p = at[c.dataset.card];
         const col = p ? `${p.c + 1} / span ${p.w}` : '', row = p ? `${p.r + 1 + heads.length} / span ${p.h}` : '';
         if (c.style.gridColumn !== col) c.style.gridColumn = col;
         if (c.style.gridRow !== row) c.style.gridRow = row;
-        if (p) { c.dataset.w = p.w; c.dataset.h = p.h; }
+        if (p) { c.dataset.w = p.w; c.dataset.h = p.h; c.dataset.size = size(c.dataset.card); }
         const l = p && c.querySelector(LIST), body = l && [...c.children].find((x) => x.contains(l));
         c.toggleAttribute('data-fit', Boolean(body));
         if (body && !body.classList.contains('fit-body')) { body.classList.add('fit-body'); body.addEventListener('scroll', () => more(body), { passive: true }); }
@@ -250,6 +294,7 @@
         for (const x of grid.querySelectorAll(':scope > .lay-slot')) x.remove();
         for (const [c, r] of want) { const d = document.createElement('div'); d.className = 'lay-slot'; d.style.gridArea = `${r + 1 + heads.length} / ${c + 1} / span 1 / span 1`; grid.append(d); }
       }
+      for (const id of resized) onResize(id);
       soon();
     }
     function cellAt(x, y, w = 1, h = 1) {
@@ -271,17 +316,18 @@
       save_();
       for (const x of state.order) if (kinds[x] !== size(x)) onResize(x);
     }
-    const LIST = '.attention, .rcs, .projects-list';
+    const LIST = '.attention, .rcs, .projects-list, .ptable';
     let raf = 0;
     const soon = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; for (const b of grid.querySelectorAll('[data-fit] > .fit-body')) more(b); }); };
-    const more = (b) => b.classList.toggle('fit-more', b.scrollHeight - b.clientHeight - b.scrollTop > 4);
+    const more = (b) => { b.classList.toggle('can', b.scrollHeight > b.clientHeight + 1); b.classList.toggle('fit-more', b.scrollHeight - b.clientHeight - b.scrollTop > 4); };
     const ours = (n) => n.nodeType === 1 && SPECIAL.some((k) => n.classList.contains(k));
     new MutationObserver((list) => { if (list.some((m) => (m.target === grid && [...m.addedNodes, ...m.removedNodes].some((n) => !ours(n))) || m.target.parentNode === grid)) fill(); else soon(); })
       .observe(grid, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
-    new ResizeObserver(() => { if (count() !== cols) fill(); }).observe(grid);
+    new ResizeObserver(() => requestAnimationFrame(() => { if (count() !== cols) fill(); })).observe(grid);
 
     function save_() {
       edited = true;
+      if (pinned) return;
       const all = local.read(); all[page] = state; local.write(all);
       clearTimeout(saveTimer); saveTimer = setTimeout(() => { saveTimer = null; save?.(page, state); }, 800);
     }
@@ -400,7 +446,7 @@
             mark(null);
             const from = c.getBoundingClientRect(); c.classList.remove('lay-drag'); c.style.transform = '';
             if (p) put(id, p);
-            else if (other) { const o = other.dataset.card, a = state.pos[id], b = state.pos[o]; flip(() => { [a[0], a[1], b[0], b[1]] = [b[0], b[1], a[0], a[1]]; a[0] = Math.min(a[0], COLS - a[2]); b[0] = Math.min(b[0], COLS - b[2]); settle(state.pos, state.order.filter(visible), id); }); save_(); }
+            else if (other) { const o = other.dataset.card, a = state.pos[id], b = state.pos[o]; flip(() => { [a[0], a[1], b[0], b[1]] = [b[0], b[1], a[0], a[1]]; a[0] = Math.min(a[0], COLS - a[2]); b[0] = Math.min(b[0], COLS - b[2]); settle(state.pos, state.order.filter(visible), a[1] < b[1] || (a[1] === b[1] && a[0] <= b[0]) ? id : o); }); save_(); }
             const to = c.getBoundingClientRect();
             if (motion()) c.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)` }, { transform: 'none' }], ease('snappy', { duration: 260, easing: 'ease-out' }));
             return;
@@ -475,6 +521,7 @@
       size,
       hidden: () => [...state.hidden],
       arranging: () => arranging,
+      fit: (id, h) => { if (auto[id] === h) return; auto[id] = h; apply(); },
     };
   }
 

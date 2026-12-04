@@ -1,8 +1,11 @@
 export const SHARE_PARTS = [
-  { id: 'today', title: 'Agent hours', line: 'How long your agents worked, and how many at once', on: true },
-  { id: 'calendar', title: 'Streak', line: 'Your longest run of days in a row', on: false },
-  { id: 'lines', title: 'Code shipped', line: 'Lines added in total, without project names', on: false },
-  { id: 'prompts', title: 'Biggest prompt', line: 'The most steps one prompt set off', on: false },
-  { id: 'hands', title: 'Hands-off', line: 'How much ran without asking you', on: false },
-  { id: 'work', title: 'Kinds of work', line: 'Web apps, iOS apps or code', on: false },
+  { id: 'today', title: 'Today', line: 'How long your agents worked today, next to a usual day', on: true },
+  { id: 'when', title: 'When', line: 'The hours and days you work', on: true },
+  { id: 'prompts', title: 'Prompting', line: 'How far each prompt runs on its own', on: false },
+  { id: 'tokens', title: 'Tokens', line: 'Tokens used, by kind', on: false },
+  { id: 'code', title: 'Code', line: 'Lines added and removed, without project names', on: true },
+  { id: 'models', title: 'Models', line: 'The models you work with', on: false },
+  { id: 'plugins', title: 'Plugins', line: 'The skills, plugins and tools you use', on: false },
 ];
+
+export const OLD_PARTS = { calendar: 'when', work: 'when', lines: 'code', hands: 'prompts' };

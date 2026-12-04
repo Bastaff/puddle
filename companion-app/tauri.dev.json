@@ -1,5 +1,21 @@
 {
   "productName": "Puddle Dev",
-  "identifier": "app.joule.dev",
-  "plugins": { "deep-link": { "desktop": { "schemes": ["puddle-dev", "joule-dev"] } } }
+  "identifier": "rip.puddle.mac.dev",
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "puddle-dev",
+          "joule-dev"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "macOS": {
+      "files": {
+        "Library/LaunchAgents/rip.puddle.mac.dev.collector.plist": "agents/rip.puddle.mac.dev.collector.plist"
+      }
+    }
+  }
 }

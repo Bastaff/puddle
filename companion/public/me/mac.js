@@ -25,12 +25,18 @@
       || srow('Nothing yet', 'No Claude Code or Codex use found on this Mac yet')}</section>
     <p class="muted small">Claude Code and Codex on this Mac. Chats and Cowork in the Claude app aren't counted.</p>
     ${mac.connected ? `<h2>Join a team</h2>
-    <section class="card"><form class="srow" id="join"><div class="txt"><b>Invite link</b><span class="muted">Paste the link you were sent; the team then sees all your agent work, your earlier work included</span></div>
+    <section class="card"><form class="srow" id="join"><div class="txt"><b>Invite link</b><span class="muted">Paste the link you were sent; the team then sees your time, tokens, tools and projects, your earlier work included</span></div>
       <div class="acts"><input type="text" id="link" placeholder="https://…/join/…" autocomplete="off" required><button class="btn2">Join</button></div></form></section>
     <p class="err" id="join-err">${esc(new URLSearchParams(location.search).get('err') || '')}</p>` : ''}
     <h2>Updates</h2>
     <section class="card"><div class="srow" id="upd-row"><div class="txt"><b>Puddle ${esc((mac.version || 'from source').replace(/-(\d+)$/, ' ($1)'))}</b><span class="muted" id="upd-say">Puddle checks for a new version every 15 minutes</span></div>
-      <div class="acts"><button type="button" class="btn2 ghost" id="upd-check">Check for updates</button></div></div></section>`;
+      <div class="acts"><button type="button" class="btn2 ghost" id="upd-check">Check for updates</button></div></div></section>
+    <h2 id="report">Report a problem</h2>
+    <section class="card rp"><form id="rp-form">
+      <label class="rp-l">What happened?<textarea id="rp-msg" maxlength="2000" rows="3"></textarea></label>
+      ${mac.connected ? '' : '<label class="rp-l">Your email, if you want an answer <span class="muted">(optional)</span><input type="email" id="rp-email" maxlength="200" autocomplete="email"></label>'}
+      <div class="srow"><p class="muted txt" id="rp-say" role="status"></p><div class="acts"><button class="btn2" id="rp-send">Send</button></div></div>
+    </form></section>`;
   $('#mac').setAttribute('aria-busy', 'false');
   const post = (u) => fetch(u, { method: 'POST', headers: { 'x-puddle': '1' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const showUpdate = (u, asked) => {
@@ -38,7 +44,7 @@
     if (!u) { say.textContent = 'Could not reach the update server. Try again in a moment.'; return; }
     if (u.status === 'installing' || u.status === 'restarting') { say.textContent = 'Installing. Puddle restarts in a moment.'; acts.innerHTML = ''; return; }
     if (u.available) {
-      say.textContent = u.error || `Puddle ${u.latest} is ready. Installing takes a minute and Puddle restarts by itself.`;
+      say.textContent = `Puddle ${u.latest} is ready. Installing takes a minute and Puddle restarts by itself.`;
       acts.innerHTML = '<button type="button" class="btn2" id="upd-install">Install</button>';
       $('#upd-install').onclick = async () => { showUpdate({ ...u, status: 'installing' }); await post('/api/update/install'); };
       return;
@@ -47,5 +53,15 @@
   };
   fetch('/api/popover').then((r) => r.json()).then((p) => p?.update && showUpdate(p.update, false)).catch(() => {});
   $('#upd-check').onclick = async (e) => { const b = e.currentTarget; b.disabled = true; b.textContent = 'Checking…'; showUpdate(await post('/api/update/check'), true); b.disabled = false; b.textContent = 'Check for updates'; };
+  const local = (u, b) => fetch(u, { method: 'POST', headers: { 'x-claude-usage': '1', 'content-type': 'application/json' }, body: JSON.stringify(b || {}) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  $('#rp-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const b = $('#rp-send'), say = $('#rp-say');
+    b.disabled = true; b.textContent = 'Sending…'; say.textContent = '';
+    const r = await local('/api/report/send', { message: $('#rp-msg').value, email: $('#rp-email')?.value || '' });
+    if (r?.status === 200) { say.textContent = `Thank you! Sent as ${r.id || 'a report'}.`; b.textContent = 'Sent'; }
+    else { say.textContent = r?.status === 429 ? 'You sent a few already. Try again later.' : 'That didn\'t go through. Try again in a moment.'; b.disabled = false; b.textContent = 'Send'; }
+  });
+  if (location.hash === '#report') { $('#report').scrollIntoView(); $('#rp-msg').focus(); }
   $('#join')?.addEventListener('submit', (e) => { e.preventDefault(); location.href = `${app}&join=${encodeURIComponent($('#link').value.trim())}`; });
 })();

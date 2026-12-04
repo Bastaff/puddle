@@ -24,7 +24,7 @@
     if (gone) return; gone = true;
     setTimeout(() => {
       root.querySelector('.pz').classList.add('out');
-      setTimeout(() => { host.remove(); try { location.href = '/__joule/splash_done'; } catch {} }, 500);
+      setTimeout(() => { host.remove(); try { location.href = '/__puddle/splash_done'; } catch {} }, 500);
     }, Math.max(0, 600 - (performance.now() - shown)));
   };
   document.addEventListener('puddle:drawn', hide, { once: true });

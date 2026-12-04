@@ -11,9 +11,23 @@ info="$(codesign -dv --verbose=2 "$APP" 2>&1)"
 printf '%s\n' "$info" | grep -q '^Authority=Developer ID Application:' || fail "not signed with a Developer ID (ad hoc?): build with APPLE_SIGNING_IDENTITY"
 printf '%s\n' "$info" | grep -q 'flags=.*runtime' || fail "no hardened runtime: notarization would refuse it"
 printf '%s\n' "$info" | grep '^Authority=Developer ID Application:' | sed 's/^/  /'
+exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+[ -f "$APP/Contents/embedded.provisionprofile" ] || fail "no provisioning profile: sign with scripts/sign-app.sh"
+codesign -d --entitlements - "$APP" 2>/dev/null | grep -q 'keychain-access-groups' || fail "the app lacks its keychain group: sign with scripts/sign-app.sh"
 for bin in "$APP"/Contents/MacOS/*; do
-  if LC_ALL=C grep -a -q -F "$HOME/" "$bin"; then fail "$(basename "$bin") holds your home folder's path: it wasn't stripped (docs/releasing.md: the build's -Wl,-S,-x)"; fi
+  if [ "$(basename "$bin")" != "$exe" ]; then
+    extra="$(codesign -d --entitlements - "$bin" 2>/dev/null | grep -o '\[Key\] [^ ]*' | grep -v 'com.apple.security.cs.allow-jit' || true)"
+    [ -z "$extra" ] || fail "$(basename "$bin") has more than allow-jit: $extra"
+  fi
+  if LC_ALL=C grep -a -q -F "$HOME/" "$bin"; then fail "$(basename "$bin") holds your home folder's path: it wasn't stripped (build with -Wl,-S,-x)"; fi
+  ents="$(codesign -d --entitlements - "$bin" 2>/dev/null || true)"
+  for bad in get-task-allow allow-dyld-environment-variables disable-library-validation allow-unsigned-executable-memory; do
+    if printf '%s' "$ents" | grep -q "$bad"; then fail "$(basename "$bin") has the $bad entitlement: Entitlements.plist allows only allow-jit"; fi
+  done
 done
+seal="$("$APP/Contents/MacOS/$exe" --check-seal 2>&1 || true)"
+[ "$seal" = "ok" ] || fail "the bundled JS doesn't match the hashes built into the app ($seal): build again from a clean tree"
+echo "  JS matches the hashes built into the app"
 
 say "2. Apple's notary service (a few minutes)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

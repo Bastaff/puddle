@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fingerprint } from './cloud.js';
+import { whyOf } from './report.js';
 import { planAgents } from '../collector/agents.js';
 
 const AGENTS = planAgents;
@@ -28,10 +29,10 @@ export function makePlan({ dir, cloud, log = () => {}, onError = () => {}, now =
     const r = state[key]; if (!r) return;
     sent[key] = { at: now(), r };
     const { org, ...rest } = r;
-    const res = await cloud.plan({ ...rest, org_hash: org ? fingerprint(org) : null }).catch((e) => ({ status: 0, error: e.cause?.code || e.name }));
+    const res = await cloud.plan({ ...rest, org_hash: org ? fingerprint(org) : null }).catch((e) => ({ status: 0, error: e.cause?.code || e.name, why: e }));
     if (res.status === 200 || res.status === 401) return;
     log(`plan: ${res.status || res.error}${again ? '' : ', trying again'}`);
-    if (again) { onError(); return; }
+    if (again) { onError(whyOf(res.status || res.why)); return; }
     if (!timers[key]) { timers[key] = setTimeout(() => send(key, true), retryAfter); timers[key].unref?.(); }
   }
   function record(reading) {

@@ -32,10 +32,19 @@ const PRICES = [
   ['gpt-5', 1.25, 10, 0.125],
   ['o4-mini', 1.1, 4.4, 0.275],
   ['o3', 2, 8, 0.5],
+  ['gemini-4-carbon', 4, 20, 0.2],
+  ['gemini-4-argon', 4, 20, 0.2],
+  ['gemini-4-neon', 3, 15, 0.15],
+  ['gemini-4-hydrogen', 1.5, 7.5, 0.075],
+  ['gemini-3.8-flash', 0.75, 3.75, 0.075],
+  ['gemini-3.7-flash', 0.75, 3.75, 0.075],
+  ['gemini-3.6-flash', 0.75, 3.75, 0.075],
+  ['gemini-3.1-pro', 2, 12, 0.2],
 ];
 
 const OPENAI_LONG = { over: 272_000, input: 2, output: 1.5 };
 const LONG_PROMPT = { 'claude-haiku-5-5': { over: 100_000, input: 5, output: 5 },
+  'gemini-3.1-pro': { over: 200_000, input: 2, output: 1.5 },
   ...Object.fromEntries(['gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-6.1-sol', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.5-pro', 'gpt-5.4', 'gpt-5.4-pro'].map((m) => [m, OPENAI_LONG])) };
 
 export function priceFor(model) {

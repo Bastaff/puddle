@@ -23,24 +23,28 @@ const COPY_IC = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" str
 const R = (x, y, w, h, c, r = 2, o = 1) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" style="fill:${c}"${o < 1 ? ` opacity="${o}"` : ''}/>`;
 const MINI = {
   today: [10, 16, 12, 22, 8, 18, 26, 14, 20, 30, 12, 24].map((h, i) => R(4 + i * 8, 40 - h, 6, h, i === 9 ? 'var(--s2)' : 'var(--s1)', 2)).join(''),
-  calendar: Array.from({ length: 30 }, (_, i) => R(5 + (i % 10) * 9.2, 6 + Math.floor(i / 10) * 11, 8, 8, i >= 25 ? 'var(--s2)' : [3, 7, 14].includes(i) ? 'var(--cal0)' : 'var(--s1)', 2.4)).join(''),
-  lines: '<path d="M4 36 C20 34 28 26 40 24 S70 12 96 8" fill="none" style="stroke:var(--s3)" stroke-width="3" stroke-linecap="round"/>',
+  when: Array.from({ length: 30 }, (_, i) => R(5 + (i % 10) * 9.2, 6 + Math.floor(i / 10) * 11, 8, 8, [3, 4, 5, 13, 14, 15, 16, 24, 25].includes(i) ? 'var(--s1)' : 'var(--cal0)', 2.4)).join(''),
   prompts: R(30, 32, 16, 8, 'var(--axis)', 3) + R(54, 4, 16, 36, 'var(--s2)', 3),
-  hands: '<circle cx="50" cy="22" r="14" fill="none" style="stroke:var(--cal0)" stroke-width="7"/><circle cx="50" cy="22" r="14" fill="none" style="stroke:var(--s3)" stroke-width="7" stroke-dasharray="80 88" stroke-linecap="round" transform="rotate(-90 50 22)"/>',
-  work: [[4, 44, 'var(--s1)'], [50, 34, 'var(--s7)'], [86, 10, 'var(--s3)']].map(([x, w, c]) => R(x, 12, w - 2, 20, c, 4)).join(''),
+  tokens: [[4, 52, 'var(--s1)'], [58, 22, 'var(--s4)'], [82, 14, 'var(--s3)']].map(([x, w, c]) => R(x, 14, w - 2, 16, c, 4)).join(''),
+  code: '<path d="M4 36 C20 34 28 26 40 24 S70 12 96 8" fill="none" style="stroke:var(--s3)" stroke-width="3" stroke-linecap="round"/>',
+  models: [[72, 'var(--s1)'], [44, 'var(--s4)'], [20, 'var(--s7)']].map(([w, c], i) => R(4, 6 + i * 12, w, 8, c, 3)).join(''),
+  plugins: [[18, 'var(--s1)'], [40, 'var(--s4)'], [62, 'var(--s3)'], [84, 'var(--s7)']].map(([x, c]) => `<circle cx="${x}" cy="22" r="8" style="fill:${c}"/>`).join(''),
 };
 for (const k in MINI) MINI[k] = `<svg viewBox="0 0 100 44" preserveAspectRatio="xMidYMid meet">${MINI[k]}</svg>`;
 async function shareLive() {
   const d = document.createElement('dialog'); d.className = 'sheet share-sheet';
-  const t = await fetch(`/api/today?tz=${-new Date().getTimezoneOffset()}`).then((r) => r.json()).catch(() => ({}));
-  const today = clock((t.activeSeconds || 0) / 60), week = clock(t.weekMinutes || 0);
+  let today = '–', week = '–';
+  fetch(`/api/today?tz=${-new Date().getTimezoneOffset()}`).then((r) => r.json()).then((t) => {
+    today = clock((t.activeSeconds || 0) / 60); week = clock(t.weekMinutes || 0);
+    const p = d.querySelector('.sh-preview'); if (p) p.outerHTML = preview(url);
+  }).catch(() => {});
   let show = null;
-  let line = '', auto = '';
+  let line = '', auto = '', cur = {};
   const on = () => SHARE_PARTS.filter((x) => show?.[x.id]);
   const preview = (url) => `<div class="sh-preview${url ? ' on' : ''}">
       <div class="sh-addr"><span class="sh-live" aria-hidden="true"></span><span>${url ? esc(url.replace(/^https?:\/\//, '')) : 'Your page, once you share'}</span></div>
       ${!show || show.today ? `<div class="sh-nums"><div><small>Today</small><b>${today}<small>h</small></b></div><div><small>This week</small><b>${week}<small>h</small></b></div></div>` : ''}
-      <div class="sh-what">${show ? (on().length ? `${on().length} ${on().length === 1 ? 'record' : 'records'} from your last 30 days, live` : 'Nothing yet: pick what it shows below') : 'Your time with agents, live'}</div>
+      <div class="sh-what">${show ? (on().length ? `${on().length} ${on().length === 1 ? 'card' : 'cards'} from Me, live` : 'Nothing yet: pick what it shows below') : 'Your time with agents, live'}</div>
     </div>`;
   const lineField = () => (show ? `<label class="sh-line"><h3>Under your name</h3>
       <input id="sh-line" maxlength="80" value="${esc(line)}" placeholder="${esc(auto || 'Building with AI coding agents.')}" autocomplete="off" spellcheck="true">
@@ -49,6 +53,16 @@ async function shareLive() {
       `<div class="sh-part" role="button" tabindex="0" data-part="${x.id}" aria-pressed="${Boolean(show[x.id])}" aria-label="${esc(`${x.title}: ${x.line}`)}">
         <span class="sh-mini" aria-hidden="true">${MINI[x.id] || ''}</span>
         <span class="sh-row"><i class="sh-tick" aria-hidden="true"></i><span class="sh-name">${esc(x.title)}</span></span></div>`).join('')}</div></div>` : '');
+  const LINKS = [['github', 'GitHub', 'username'], ['x', 'X', 'username'], ['site', 'Website', 'yoursite.com']];
+  const nameField = (r) => {
+    const host = String(r.url || '').replace(/^https?:\/\//, '').replace(/\/@[^/]*$/, '');
+    return `<div class="sh-line sh-handle"><h3>Your link</h3>
+      <div class="sh-at"><span>${esc(host)}/@</span><input id="sh-handle" maxlength="30" value="${esc(r.handle || '')}" autocomplete="off" spellcheck="false" aria-label="Link name"></div>
+      <small id="sh-handle-note">Change it any time: the old link keeps working.</small></div>
+    <label class="sh-switch"><span><b>Show in search results</b><small>Search engines can list your page under your name</small></span><input type="checkbox" class="toggle" id="sh-index"${r.indexed ? ' checked' : ''}></label>
+    <div class="sh-line sh-else"><h3>Elsewhere</h3>${LINKS.map(([k, t, ph]) => `<label class="sh-at"><span>${t}</span><input data-link="${k}" maxlength="200" value="${esc(r.links?.[k] || '')}" placeholder="${ph}" autocomplete="off" spellcheck="false"></label>`).join('')}
+      <small>Shown on your page as links to you.</small></div>`;
+  };
   const paint = (r, err) => {
     d.innerHTML = `<header><h2>Share live</h2><button class="icon-btn" data-close aria-label="Close">✕</button></header>` + (err === 'signin'
       ? preview(null) + (signIn ? `<a class="sh-go" href="${esc(signIn)}">Sign in to share</a><p class="sh-small">Sharing needs a free account. We email you a code, no password.</p>`
@@ -56,13 +70,14 @@ async function shareLive() {
       : err ? `<p class="sh-err">${esc(err)}</p>`
       : preview(r.url) + lineField() + picker() + (r.url
         ? `<div class="sh-link"><code>${esc(r.url)}</code><button class="sh-copy" data-a="copy">${COPY_IC}<span>Copy</span></button></div>
-           <div class="sh-more"><a href="${esc(r.url)}" target="_blank" rel="noopener">Open</a><button data-a="new">New link</button><button data-a="off" class="sh-off">Turn off</button></div>`
+           ${nameField(r)}
+           <div class="sh-more"><a href="${esc(r.url)}" target="_blank" rel="noopener">Open</a><button data-a="off" class="sh-off">Turn off</button></div>`
         : `<button class="sh-go" data-a="on">Start sharing</button><p class="sh-small">You can turn it off any time; the link stops working at once.</p>`));
     d.querySelector('[data-close]').onclick = () => d.close();
   };
   document.body.append(d); d.showModal(); d.addEventListener('close', () => d.remove());
   const call = async (action, body = {}) => { const r = await fetch('/api/share', action ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle': '1' }, body: JSON.stringify({ action, ...body }) } : {}); const j = await r.json().catch(() => ({}));
-    if (r.ok) { show = j.show && 'today' in j.show ? j.show : null; url = j.url || null; line = typeof j.line === 'string' ? j.line : ''; auto = j.auto || ''; return action === 'line' ? null : paint(j); } return paint(null, r.status === 401 ? 'signin' : j.error || 'Something went wrong.'); };
+    if (r.ok) { cur = j; show = j.show && 'today' in j.show ? j.show : null; url = j.url || null; line = typeof j.line === 'string' ? j.line : ''; auto = j.auto || ''; return action === 'line' ? null : paint(j); } return paint(null, r.status === 401 ? 'signin' : j.error || 'Something went wrong.'); };
   let url = null;
   d.addEventListener('click', async (e) => {
     const part = e.target.closest('[data-part]'); if (!part || !show) return;
@@ -83,6 +98,27 @@ async function shareLive() {
   d.addEventListener('change', (e) => { if (e.target.id === 'sh-line') saveLine(); });
   d.addEventListener('keydown', (e) => { if (e.target.id === 'sh-line' && e.key === 'Enter') { e.preventDefault(); saveLine(); } });
   d.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.sh-part')) { e.preventDefault(); e.target.click(); } });
+  const post = async (action, body) => { const r = await fetch('/api/share', { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle': '1' }, body: JSON.stringify({ action, ...body }) }).catch(() => null);
+    return { ok: Boolean(r?.ok), j: (await r?.json().catch(() => ({}))) || { error: "Couldn't reach Puddle" } }; };
+  const setHandle = async (want) => {
+    const note = d.querySelector('#sh-handle-note');
+    if (!want || want === cur.handle) return;
+    note.textContent = 'Saving…';
+    const { ok, j } = await post('handle', { handle: want });
+    if (ok) { const input = d.querySelector('#sh-handle'); cur = { ...cur, ...j }; url = j.url; d.querySelector('.sh-preview').outerHTML = preview(url); d.querySelector('.sh-link code').textContent = j.url; d.querySelector('.sh-more a').href = j.url; input.value = j.handle; note.textContent = 'Saved. Your old link points here.'; return; }
+    note.innerHTML = j.suggest ? `${esc(j.error)}. <button type="button" class="sh-use" data-use="${esc(j.suggest)}">Use ${esc(j.suggest)}</button>` : esc(j.error || 'Something went wrong.');
+  };
+  d.addEventListener('change', async (e) => {
+    if (e.target.id === 'sh-handle') return setHandle(e.target.value.trim());
+    if (e.target.id === 'sh-index') { const { ok } = await post('index', { on: e.target.checked }); if (!ok) e.target.checked = !e.target.checked; return; }
+    if (e.target.matches('[data-link]')) {
+      const links = Object.fromEntries([...d.querySelectorAll('[data-link]')].map((x) => [x.dataset.link, x.value.trim()]));
+      const { ok, j } = await post('links', { links });
+      if (ok) for (const x of d.querySelectorAll('[data-link]')) if (x !== document.activeElement) x.value = j.links?.[x.dataset.link] || '';
+    }
+  });
+  d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target.id === 'sh-handle' || e.target.matches('[data-link]'))) { e.preventDefault(); e.target.blur(); } });
+  d.addEventListener('click', (e) => { const b = e.target.closest('[data-use]'); if (!b) return; d.querySelector('#sh-handle').value = b.dataset.use; setHandle(b.dataset.use); });
   paint({ url: null }); d.querySelector('.sh-go')?.setAttribute('disabled', '');
   await call(null);
 }

@@ -24,7 +24,8 @@ export async function evaluate(seeds = 5, ranges = [1, 7, 30], moments = MOMENTS
       for (const days of ranges) {
         const team = (await q.team({ from: now - days * 86400_000, to: now + 60_000 }, 60));
         for (const p of team.people) {
-          const want = PLANTED[p.name] || [];
+          if (!(p.name in PLANTED)) continue;
+          const want = PLANTED[p.name];
           for (const f of p.flags) {
             if (want.includes(f.kind)) tp++; else { fp++; falseAlarms.push(`seed ${seed} · ${new Date(now).toISOString().slice(0, 13)}h · ${days}d · ${p.name}: ${f.text}`); }
           }

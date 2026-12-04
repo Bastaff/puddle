@@ -4,7 +4,7 @@
   const local = /^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin);
   let helper = null;
   try {
-    const a = new URLSearchParams(location.search).get('app');
+    const a = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).get('app');
     if (a && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(a)) sessionStorage.setItem('puddle-me', a);
     helper = local ? location.origin + '/' : (sessionStorage.getItem('puddle-me') || sessionStorage.getItem('joule-me'));
   } catch {  }
@@ -13,7 +13,7 @@
   const endpoint = local ? location.origin + '/api/perf' : '/api/perf';
   let run = null; try { run = sessionStorage.getItem('puddle-perf-run') || Math.random().toString(36).slice(2, 8); sessionStorage.setItem('puddle-perf-run', run); } catch {}
 
-  const view = local ? 'me' : location.pathname === '/person' ? 'person' : location.pathname.startsWith('/settings') ? 'settings' : new URLSearchParams(location.search).has('team') ? 'team' : 'page';
+  const view = local ? 'me' : location.pathname === '/person' ? 'person' : location.pathname.startsWith('/settings') ? 'settings' : new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).has('team') ? 'team' : 'page';
   const buf = [];
   const put = (e) => { buf.push({ t: Date.now(), view, run, ...e }); };
   const flush = () => {

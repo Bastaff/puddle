@@ -8,12 +8,26 @@ and the names of the tools the agent used (all below).
 Every claim on this page points at the code that makes it true. If you find a place where the code does more than
 this page says, that's a bug: please [report it](SECURITY.md).
 
+Counting runs in a small background process that is part of the Puddle app (System Settings → General → Login Items lists it as
+Puddle; `companion-app/src/main.rs`, `--collector`). Quitting the Puddle window doesn't stop it; **Remove Puddle** does, and
+leaves nothing running.
+
 ## Without signing in: nothing leaves your Mac
 
 **What Puddle reads:**
 - **Claude Code's session logs** (`~/.claude/projects/…`).
 - **Codex's session logs** (`~/.codex/sessions/…`).
+- **Antigravity's conversation logs** (`~/.gemini/antigravity/brain/…/transcript.jsonl`, and the CLI's and IDE's
+  `antigravity-cli` and `antigravity-ide` folders), its list of conversations (`conversation_summaries.db`: title, folder,
+  and which conversation started a subagent) and, for the kind of account, whether the app's sign-in was a Google Cloud
+  one (`~/Library/Application Support/Antigravity/app_storage.json`). It keeps none of the prompts, answers or tool arguments in them.
 - **The account files of both** (`~/.claude.json`, `~/.codex/auth.json`), for the plan you're on and the account's name.
+- **Your plan limits, from the agents themselves:** Claude Code's status line (5-hour and weekly % used and reset times),
+  the "usage limit reached" notes in Claude Code's session logs (which limit and when it resets), the Claude app's own
+  usage file, and Codex's limits as Codex reports them to its own local `codex app-server` (`companion/codex-limits.js`,
+  every 2 minutes), and Antigravity's as Antigravity reports them to its own local service on `127.0.0.1`
+  (`companion/antigravity-limits.js`, every 2 minutes: how much of each model's quota is used and when it resets; it uses the
+  local access code Antigravity keeps in `~/.gemini/antigravity/daemon/` and never keeps it). Puddle never reads, keeps or sends your login tokens for this.
 
 **What it keeps:**
 - **Timings, counts and names**, in a database on your Mac (`~/.puddle/personal.db`): when you worked, which model, how many tokens, what it cost, which tool ran and whether it worked, how long a prompt was.
@@ -32,12 +46,15 @@ Signing in (email code) is optional. You need it to share a live page or join a 
 
 | What | When | Fields |
 |---|---|---|
-| **Your agents' own usage reports.** Claude Code and Codex send OpenTelemetry events straight to the website. | As you work | The events Claude Code and Codex emit, with prompt and answer logging switched **off** (`OTEL_LOG_USER_PROMPTS=0`, `log_user_prompt = false`). They include your agent account's email and id: the website deletes both on arrival and keeps a 16-character fingerprint of the account. That part runs on the website, whose code isn't in this repository. |
-| **History from before you connected**, so your page isn't empty | Every 30 s, the last 90 days, until sent | Only the allow-listed fields in `SENT` (`companion/mirror.js`): the event's name, time, session id, the ids that prevent double counting, model, tokens, cost, duration, success, tool name, prompt length, your time zone and country (the Mac's region), and the account as a fingerprint. Anything else stays on the Mac, and a test checks it (`test/mirror-fields.test.js`). |
+| **Your agents' own usage reports.** Claude Code and Codex send OpenTelemetry events to Puddle on your Mac (`127.0.0.1`, with a key that only works there), and Puddle signs them and passes them on unchanged. While Puddle isn't running they're lost and Puddle fills the gap from the agents' session files later. | As you work | The events Claude Code and Codex emit, with prompt and answer logging switched **off** (`OTEL_LOG_USER_PROMPTS=0`, `log_user_prompt = false`). They include your agent account's email and id: the website deletes both on arrival and keeps a 16-character fingerprint of the account. That part runs on the website, whose code isn't in this repository. |
+| **History from before you connected**, so your page isn't empty | A few seconds after new work (at most once every 5 s) and every 30 s, the last 90 days, until sent | Only the allow-listed fields in `SENT` (`companion/mirror.js`): the event's name, time, session id, the ids that prevent double counting, model, tokens, cost, duration, success, tool name, prompt length, for a subagent its kind (like `Explore`) and Claude Code's random id for it, your time zone and country (the Mac's region), and the account as a fingerprint. Anything else stays on the Mac, and a test checks it (`test/mirror-fields.test.js`). |
 | **Which project a conversation was in** | Every 2 min, for new or renamed conversations | Session id; the repo's address with any credentials removed (e.g. `github.com/acme/app`); the folder's name; the conversation's title as Claude Code shows it (its own generated title, or the name you gave it, never a prompt); the account fingerprint and plan, and the company's name for Team/Enterprise plans only. |
 | **Plan limits** | When they change | How much of your 5-hour, weekly and monthly limits is used, and when they reset; the account as a fingerprint. |
 | **How you arranged your pages** | When you change it | Which cards are shown or hidden, their order and size, and on Me where each card sits (column, row, width, height). |
-| **A health check-in** | Every 2 min | Puddle's version; how many conversations each app (terminal, desktop, IDE) had this week and how many had a title; error counts by kind; whether each agent is connected; what Puddle itself cost the Mac in the last day (its CPU %, memory, longest freeze, how many times its helper stopped on an error and the error's code (such as `ERR_SQLITE_ERROR`), how much session log it read and how long that took, the total size of those logs, status line runs). Never which conversations they were. |
+| **A health check-in** | Every 2 min, and a short goodbye (nothing but the time) when Puddle quits | Puddle's version; how many conversations each app (terminal, desktop, IDE) had this week and how many had a title; error counts by kind, and for failed sends the kind of failure (such as offline, DNS, timeout, TLS or a server error); whether each agent is connected; what Puddle itself cost the Mac in the last day (its CPU %, memory, longest freeze, how many times its helper stopped on an error and the error's code (such as `ERR_SQLITE_ERROR`), how much session log it read and how long that took, the total size of those logs, status line runs); whether Puddle's own files still match the ones it was built with (`ok`, or how many were edited, missing or added; never their names). How many times an agent's session file was rewritten or cut short after Puddle had read it (a count, never which file). Never which conversations they were. |
+| **This Mac's device key** | Once, after signing in (again if the key changes) | The public half of a key Puddle makes in your Mac's Secure Enclave (the private half never leaves it), whether it is in the Secure Enclave, and, on macOS 27 or later, Apple's attestation that the key belongs to the genuine Puddle (Apple's certificates naming Puddle's team and app, and a fingerprint of the Mac's security settings as Apple states them). No serial number, hardware id or name. |
+| **A signature on each request** | With every request to the website | The key's id, a counter, the time, a number the website sent back last time, whether Puddle's own files are unchanged (the check above), and the signature. It proves the request came from the genuine Puddle on this Mac and wasn't changed on the way. |
+| **A problem report** | Only when you press Send report (Settings → This Mac, or Report a problem… in the menu bar) or send feedback from a Puddle window; also works signed out | Puddle's version and setup: where it is installed (Applications, Downloads…, never the path), whether its signature and macOS's check pass, how many other Puddle or Joule apps there are, how often macOS checked Puddle in the last day, whether it opens at login, update state, how often its helper stopped and the error codes. This Mac: macOS version, chip, model, memory, free disk space, time zone offset, language, uptime, low power mode. Whether it reaches the website (name lookup, answer, time, a proxy set or not). The agents found (how they're installed, not where), their connection state, conversations per app, minutes since the last one. Puddle's own cost on the Mac per day for 14 days and its error counts. Puddle's last 300 log lines unless you untick them, with paths, file names, web addresses, emails and keys removed on the Mac first. Your message and email if you write them. The page shows exactly this before you send. Kept 90 days. |
 | **This Mac's name** | Once, when signing in | Your macOS user name (or the computer's name, from the `puddle` command), so you can tell your devices apart in Settings. Only you see it. |
 
 ### What signing in changes on your Mac
@@ -61,11 +78,12 @@ an account none of this happens.
 
 **What you share is your choice:**
 - **A team** sees only the accounts and projects you chose to share when you joined.
-- **A public page** shows records from your last 30 days, only for the parts you switch on (Share live, or Settings →
-  Sharing): agent hours and agents at once, your streak, lines added in total, your biggest prompt, how much ran
-  without asking, and the kinds of work (web apps, iOS apps or code). It shows no project, tool or file names, and
-  nothing you or the agent wrote. While it's open it only learns that something changed, then asks for the records
-  again.
+- **A public page** shows the cards of Me you switch on (Share live, or Settings → Sharing), for the last 7, 30 or 90
+  days: Today, When, Prompting, Tokens, Code (lines in total, no project names), Models (model names) and Plugins
+  (the names of the skills, plugins, connectors and subagents you used). It never shows project, repo, folder,
+  conversation or file names, your limits, or anything you or the agent wrote. Its link is your name
+  (`puddle.rip/@you`); you can change it, and search engines list it only while "Show in search results" is on.
+  While it's open it only learns that something changed, then asks for the cards again.
   Under your name it shows a short line you write yourself (80 characters at most), or, if you leave it empty, one
   Puddle writes from those cards (like "Daytime builder · 24 days in a row").
 

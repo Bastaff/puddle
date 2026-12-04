@@ -41,6 +41,7 @@ test('recovery fills gaps, never double counts, and telemetry replaces recovered
   fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ on: true, since: '2025-12-31T00:00:00Z' }));
   process.env.CLAUDE_CONFIG_DIR = dir;
   process.env.CODEX_HOME = path.join(dir, 'codex');
+  process.env.ANTIGRAVITY_HOME = path.join(dir, 'antigravity');
   const { makeBackfill } = await import('../collector/backfill.js?fresh=' + Date.now());
   const store = openDb(path.join(dir, 'u.db'));
   const bf = makeBackfill(store.db, { home: dir, notify() {}, log() {} });
@@ -55,6 +56,7 @@ test('recovery fills gaps, never double counts, and telemetry replaces recovered
   assert.equal(st.check.promptMismatch, 0);
   const count = () => store.db.prepare('SELECT name, source, output_tokens, cost_usd FROM events ORDER BY name').all();
   assert.equal(count().length, 4);
+  assert.equal(store.db.prepare(`SELECT duration_ms d FROM events WHERE name = 'tool_result'`).get().d, 1000, 'a recovered tool runs from its call to its result');
 
   bf.run({ full: true });
   assert.equal(count().length, 4);
@@ -70,5 +72,29 @@ test('recovery fills gaps, never double counts, and telemetry replaces recovered
   bf.markReset();
   bf.run({ full: true });
   assert.equal(count().length, 0);
+  store.close();
+});
+
+test('a subagent\'s requests in the session logs are marked with its kind and id, like live telemetry', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cu-bf-sub-'));
+  const sub = path.join(dir, 'projects', 'proj', 's1', 'subagents');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'projects', 'proj', 's1.jsonl'), transcript);
+  const line = (rid, id, at) => JSON.stringify({ type: 'assistant', sessionId: 's1', promptId: 'p1', isSidechain: true, agentId: id, requestId: rid, timestamp: T(at), message: { model: 'claude-opus-5-5', content: [], usage: { input_tokens: 1, output_tokens: 1 } } });
+  for (const [id, type] of [['a1', 'Explore'], ['a2', 'Explore']]) {
+    fs.writeFileSync(path.join(sub, `agent-${id}.jsonl`), [line(`r_${id}_1`, id, '2026-01-01T10:00:05Z'), line(`r_${id}_2`, id, '2026-01-01T10:03:05Z')].join('\n'));
+    fs.writeFileSync(path.join(sub, `agent-${id}.meta.json`), JSON.stringify({ agentType: type, description: 'never kept' }));
+  }
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ on: true, since: '2025-12-31T00:00:00Z' }));
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  process.env.CODEX_HOME = path.join(dir, 'codex');
+  process.env.ANTIGRAVITY_HOME = path.join(dir, 'antigravity');
+  const { makeBackfill } = await import('../collector/backfill.js?sub=' + Date.now());
+  const store = openDb(path.join(dir, 'u.db'));
+  makeBackfill(store.db, { home: dir, notify() {}, log() {} }).run();
+  const subs = store.db.prepare(`SELECT json_extract(attrs_json, '$."agent.id"') id, json_extract(attrs_json, '$."agent.name"') name, attrs_json a FROM events WHERE name = 'api_request' AND json_extract(attrs_json, '$."agent.id"') IS NOT NULL ORDER BY 1`).all();
+  assert.deepEqual(subs.map((r) => [r.id, r.name]), [['a1', 'Explore'], ['a1', 'Explore'], ['a2', 'Explore'], ['a2', 'Explore']]);
+  assert.ok(subs.every((r) => !r.a.includes('never kept')));
+  assert.equal(store.db.prepare(`SELECT COUNT(*) n FROM events WHERE name = 'api_request' AND json_extract(attrs_json, '$."agent.id"') IS NULL`).get().n, 1, 'the main agent stays unmarked');
   store.close();
 });

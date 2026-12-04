@@ -59,3 +59,24 @@ export function workDays(rows, { tzMin = 0 } = {}) {
   for (const [step, n] of busy) { const d = days.get(dayKey(step * STEP)); if (d) d.peak = Math.max(d.peak, n); }
   return { days: [...days.values()].sort((a, b) => (a.day < b.day ? -1 : 1)).map((d) => ({ ...d, working: Math.round(d.working), waiting: Math.round(d.waiting) })), actions };
 }
+
+export function kindDays(rows, { tzMin = 0 } = {}) {
+  const off = Math.round(tzMin) * MIN, sessions = new Map();
+  for (const r of rows) {
+    if (!r.session_id) continue;
+    const s = sessions.get(r.session_id) || sessions.set(r.session_id, { rows: [], c: { sim: 0, web: 0, tools: 0 } }).get(r.session_id);
+    const n = Number(r.n) || 0;
+    s.rows.push({ ts: Number(r.ts), n, name: r.name });
+    if (r.name === 'tool_result') { s.c.tools += n; if (SIM.test(r.tool_name || '')) s.c.sim += n; else if (BROWSER.test(r.tool_name || '')) s.c.web += n; }
+  }
+  const days = new Map();
+  for (const s of sessions.values()) {
+    const kind = kindOf(s.c);
+    for (const r of s.rows) {
+      if (r.name === 'user_prompt') continue;
+      const k = new Date(r.ts + off).toISOString().slice(0, 10), d = days.get(k) || days.set(k, {}).get(k);
+      d[kind] = (d[kind] || 0) + r.n;
+    }
+  }
+  return days;
+}

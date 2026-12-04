@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8"><link rel="icon" href="/brand/icon.svg">
   <meta name="color-scheme" content="light dark">
-  <script>try { const q = new URLSearchParams(location.search).get("theme"), t = /^(auto|light|dark)$/.test(q || "") ? q : localStorage.getItem("cu-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
+  <script>try { const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).get("theme"), t = /^(auto|light|dark)$/.test(q || "") ? q : localStorage.getItem("cu-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
   <style>html{background:#f7f2e9}@media (prefers-color-scheme:dark){html:not([data-theme=light]){background:#17151a}}html[data-theme=dark]{background:#17151a}</style>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f7f2e9" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#17151a" media="(prefers-color-scheme: dark)">
   <title>Puddle</title>
-  <link rel="preload" href="/vendor/outfit-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/tokens.css"><script src="/squircle.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/board.css"><link rel="stylesheet" href="/cards.css">
+  <link rel="preload" href="/vendor/outfit-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/tokens.css"><script src="/squircle.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/board.css"><link rel="stylesheet" href="/cards.css"><link rel="stylesheet" href="/you.css">
 </head>
 <body>
   <header class="bar" data-page="team">
@@ -29,40 +29,22 @@
 
   <main class="grid" id="grid" aria-busy="true">
     <section class="card people-card" data-card="people" aria-label="Team">
-      <header><h2 data-learn="card:team">Team</h2></header>
       <div class="ptable" id="ptable" role="table" aria-label="Usage per person"></div>
     </section>
-    <section class="card pv-prompts" data-card="prompts" aria-label="Prompt by prompt">
-      <header><h2 data-learn="card:prompts">Prompt by prompt</h2></header>
-    </section>
+    <section class="card cr" data-card="when" aria-label="When"></section>
+    <section class="card cr" data-card="what" aria-label="Work"></section>
+    <section class="card cr" data-card="prompts" aria-label="Prompts"></section>
+    <section class="card cr" data-card="tokens" aria-label="Tokens"></section>
+    <section class="card cr" data-card="code" aria-label="Code"></section>
+    <section class="card cr" data-card="models" aria-label="Models"></section>
+    <section class="card cr" data-card="plugins" aria-label="Plugins"></section>
     <section class="card issues" data-card="issues" aria-label="Needs a look">
-      <header><h2 data-learn="card:issues">Needs a look</h2><span class="chip" id="att-count"></span></header>
+      <p class="cr-big at-big" id="att-count" data-learn="card:issues"></p>
       <ul class="attention" id="attention"></ul>
       <div class="att-acc muted" id="att-acc"></div>
     </section>
     <section class="card where" data-card="map" aria-label="Where the team is">
       <div class="map" id="map" role="img" aria-label="Where the team is" data-learn="card:map"></div>
-    </section>
-    <section class="card models" data-card="models" aria-label="Models, effort and clients">
-      <header><h2 data-learn="card:models">Models · effort · client</h2></header>
-      <div id="models" class="mixbars"></div>
-    </section>
-    <section class="card projects" id="projects-card" data-card="recent" aria-label="Projects" hidden>
-      <header><h2 data-learn="card:projects">Active Projects</h2></header>
-      <div class="projects-list" id="projects"></div>
-    </section>
-    <section class="card code-lines" id="lines-card" data-card="lines" aria-label="Code changes">
-      <header><h2 data-learn="card:lines">Code changes</h2></header>
-      <div id="lines"></div>
-    </section>
-    <section class="card rhythm" data-card="calendar" aria-label="Tokens per day">
-      <header><h2 data-learn="card:rhythm">Tokens per day</h2></header>
-      <div class="cal" id="heat" data-learn="card:rhythm"></div>
-    </section>
-    <section class="card adoption" data-card="features" aria-label="Features in use">
-      <header><h2 data-learn="card:features">Features in use</h2></header>
-      <div class="feats" id="adoption"></div>
-      <div class="named-list" id="named"></div>
     </section>
   </main>
   <script src="/shape.js"></script>
@@ -95,8 +77,9 @@
   <script src="/sound.js"></script>
   <script src="/learn.js"></script>
   <script src="/perf.js"></script><script src="/selfheal.js"></script><script src="/theme.js"></script><script src="/when.js"></script>
-  <script src="/calendar.js"></script><script src="/projects.js"></script><script src="/agents.js"></script><script src="/signals.js"></script><script src="/lines.js"></script><script src="/prompts.js"></script>
-  <script src="/layout.js"></script>
-  <script src="/app.js"></script>
+  <script src="/agents.js"></script><script src="/flags.js"></script><script src="/signals.js"></script>
+  <script src="/layout.js"></script><script src="/cardload.js"></script>
+  <script type="module" src="/teamcards.js"></script>
+  <script defer src="/app.js"></script>
 </body>
 </html>

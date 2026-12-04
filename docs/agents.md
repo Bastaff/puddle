@@ -10,7 +10,7 @@ Puddle reads each coding agent through one adapter. A new agent is four things:
    case there (where its settings live, how to tell Puddle's block from someone else's) and in `cmd_connect`.
 
 The board, sharing, "Needs a look", the Mac's setup report and the error table then work without other changes.
-`test/agents.test.js` checks the first three; `test/connections.test.js` the fourth.
+`test/agents.test.js` checks the first three.
 
 ## The privacy rule (never bend it)
 - **What may leave an adapter:** counts, lengths, times, ids, folder and repo names, and conversation titles: a name someone gave a conversation, or the agent's own generated title.
@@ -41,7 +41,7 @@ export default {
   - `index`: from the agent's own index of names.
 
   Leave `title` null rather than use a prompt.
-- **Plan readings:** they carry an `agent` id listed in the catalogue's `planSources`. The helper (`companion/plan.js`) and the website (`/api/plan`) accept only those ids.
+- **Plan readings:** they carry an `agent` id listed in the catalogue's `planSources`. Puddle accepts only those ids (`companion/plan.js`).
 
 ## The catalogue entry
 ```js
@@ -61,8 +61,7 @@ export default {
 - **`titles`:** the title sources this client can have. `why.titles` explains when titles are usually missing.
 
 ### Unknown agents and clients
-- A newer Puddle may report an agent or a client the website doesn't know yet. The website shows it by its id, with a neutral icon, and promises nothing about it.
-- So add the catalogue entry, deploy the website first, then publish the app.
+- An agent or client missing from the catalogue shows by its id, with a neutral icon, and Puddle promises nothing about it.
 
 ## Live activity
 - **Live events arrive as OpenTelemetry** (`/v1/logs`, parsed in `collector/otlp.js`). An agent whose events aren't Claude Code's gets a translator, like `collector/codex.js`, that turns them into the same rows with the same tool names.

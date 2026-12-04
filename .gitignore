@@ -10,18 +10,18 @@ dist/
 *.db-shm
 *.db-wal
 
-# secrets and per-machine config (real values live in GCP Secret Manager or ~/.puddle)
+# secrets and per-machine config
 .env
 .env.*
 !.env.example
-infra/**/*.local.*
+**/*.local.*
 *.pem
 *.p12
 *.key
 
 # OS / editor
 .DS_Store
-!infra/**/*.local.env.example
+!**/*.local.env.example
 companion-app/binaries/
 
 # written at build time by scripts/stamp-version.mjs
@@ -31,7 +31,6 @@ companion/BUILT
 companion-app/target-dev/
 .wip/
 companion/SERVICE
-# the logo files as they were handed over (the same files, renamed, are assets/logo/*.svg)
 assets/logo/Logo - *
 
 # Python bytecode

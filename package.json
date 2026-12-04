@@ -1,7 +1,7 @@
 {
   "name": "puddle",
-  "version": "0.0.9",
-  "description": "Puddle: a Mac menu bar app showing how people use their coding agents (Claude Code, Codex). Counts and timings only, never prompts or code",
+  "version": "0.1.0",
+  "description": "Puddle: see how you and your team work with coding agents (Claude Code, Codex, Antigravity), from counts and timings on your Mac",
   "license": "MIT",
   "homepage": "https://puddle.rip",
   "repository": {
@@ -22,10 +22,7 @@
     "companion": "node --disable-warning=ExperimentalWarning companion/server.js",
     "dev:app": "node scripts/dev-app.mjs"
   },
-  "dependencies": {
-    "@electric-sql/pglite": "0.5.8",
-    "pg": "8.23.1"
-  },
+  "dependencies": {},
   "devDependencies": {
     "playwright-core": "1.48.2"
   }

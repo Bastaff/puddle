@@ -20,7 +20,7 @@ jobs:
           cache: npm
       - name: Nothing private in the public repository
         if: ${{ !github.event.repository.private }}
-        run: for p in service infra bench scripts/up.mjs .private-paths; do test ! -e "$p" || { echo "::error::$p must never be in the public repository"; exit 1; }; done
+        run: for p in service infra bench .private-paths; do test ! -e "$p" || { echo "::error::$p must never be in the public repository"; exit 1; }; done
       - run: npm ci
       - run: npm test
 

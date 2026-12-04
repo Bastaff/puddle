@@ -29,7 +29,7 @@ test('session projects are sent again after signing in again, never twice within
   assert.ok(!fs.readFileSync(path.join(dir, 'synced.json'), 'utf8').includes('key-2'), 'the device key itself is never written down');
 });
 
-test('a Mac back after days away sends hundreds of sessions in a few batches, and still works with a website that only takes one at a time', async () => {
+test('a Mac back after days away sends hundreds of sessions in a few batches, and still works when only one is taken at a time', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-batch-'));
   fs.writeFileSync(path.join(dir, 'url'), 'https://puddle.test'); fs.writeFileSync(path.join(dir, 'token'), 'key-1');
   const sessions = Array.from({ length: 1800 }, (_, i) => ({ id: `d${i}`, tool: 'claude-code', folder: 'work', end: Date.now() }));

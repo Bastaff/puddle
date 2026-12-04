@@ -68,8 +68,16 @@ export function makeUpdater({ serviceUrl, log = () => {}, fetchImpl = fetch, cur
       try { await run('/usr/bin/ditto', [fresh, place]); } catch (e) { fs.rmSync(place, { recursive: true, force: true }); fs.renameSync(old, bundle); throw e; }
       log(`updated ${current} → ${v}; restarting`);
       state.status = 'restarting';
-      spawn('/bin/sh', ['-c', `sleep 2; /usr/bin/open "${place.replace(/"/g, '\\"')}"`], { detached: true, stdio: 'ignore' }).unref();
-      setTimeout(() => { try { process.kill(process.ppid, 'SIGTERM'); } catch {} process.exit(0); }, 300);
+      const label = /^[a-z0-9.]+$/.test(process.env.PUDDLE_COLLECTOR_LABEL || '') ? process.env.PUDDLE_COLLECTOR_LABEL : null;
+      const q = (p) => `"${p.replace(/"/g, '\\"')}"`;
+      if (process.env.PUDDLE_COLLECTOR === '1' && label) {
+        const uid = process.getuid?.() ?? 0;
+        spawn('/bin/sh', ['-c', `sleep 1; /bin/launchctl kickstart -k gui/${uid}/${label}${place !== bundle ? `; sleep 2; /usr/bin/open ${q(place)}` : ''}`], { detached: true, stdio: 'ignore' }).unref();
+        setTimeout(() => process.exit(0), 300);
+      } else {
+        spawn('/bin/sh', ['-c', `sleep 2; /usr/bin/open ${q(place)}`], { detached: true, stdio: 'ignore' }).unref();
+        setTimeout(() => { try { process.kill(process.ppid, 'SIGTERM'); } catch {} process.exit(0); }, 300);
+      }
     } catch (e) {
       state.status = 'idle'; state.error = `Update failed: ${e.message}`; log(state.error);
       if (work) fs.rmSync(work, { recursive: true, force: true });

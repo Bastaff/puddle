@@ -2,11 +2,11 @@
   const KEY = 'puddle-shape', KEEP = 40;
   const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } };
   const write = (all) => { try { localStorage.setItem(KEY, JSON.stringify(all)); } catch {} };
-  const q = new URLSearchParams(location.search);
+  const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search);
   const page = `${location.pathname}|${q.get('team') || ''}|${q.get('user') || ''}|${Math.round(innerWidth / 40)}`;
   const main = document.querySelector('main');
   if (!main) return;
-  const ESTIMATE = { today: 300, agent: 330, built: 420, squares: 400, shipped: 330, leverage: 300, week: 320, handsoff: 290, prompts: 265, issues: 290, map: 230, models: 240, lines: 180, calendar: 212, features: 305, recent: 300 };
+  const ESTIMATE = { how: 300, when: 300, what: 300, tokens: 300, code: 300, projects: 300, plugins: 300, today: 300, agent: 330, built: 420, squares: 400, shipped: 330, leverage: 300, week: 320, handsoff: 290, prompts: 265, issues: 290, map: 230, models: 240, lines: 180, calendar: 212, features: 305, recent: 300 };
   const idOf = (c) => c.dataset.card || (c.classList.contains('pv-head') ? 'head' : c.classList.contains('pv-bar') ? 'bar' : null);
   const teamSize = () => {
     try { const t = JSON.parse(localStorage.getItem('puddle-nav') || 'null')?.teams?.find((x) => x.id === q.get('team')); return Number(t?.members) || 0; } catch { return 0; }
@@ -20,10 +20,12 @@
   };
 
   if (main.id === 'grid') {
-    if (was) main.classList.add('lgrid');
+    const tiled = Boolean(was?.order?.some((id) => /^\d+ \/ span \d+$/.test(was[id]?.g || '')));
+    if (was) { main.classList.add('lgrid'); main.classList.toggle('tgrid', tiled); }
     for (const c of main.querySelectorAll(':scope > .card[data-card]')) {
       c.dataset.wait = '1';
       const m = was?.[c.dataset.card];
+      if (tiled) { if (m) { place(c, m, 0); if (m.g) c.style.gridRow = m.g; } continue; }
       const people = c.dataset.card === 'people' && (!exact || !m) && teamSize() ? 115 + teamSize() * 51 : 0;
       place(c, m, people || (m ? m.h : ESTIMATE[c.dataset.card]));
     }
@@ -32,7 +34,7 @@
     const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
     const tiled = was.order.some((id) => /^\d+ \/ span \d+$/.test(was[id]?.g || ''));
     main.classList.add('lgrid'); main.classList.toggle('tgrid', tiled);
-    if (tiled) main.style.gridTemplateRows = 'auto';
+    if (tiled && was.order.includes('bar')) main.style.gridTemplateRows = 'auto';
     const span = (v) => /^(\d+ \/ )?span \d+$/.test(v || '');
     main.innerHTML = was.order.map((id) => {
       const m = was[id];
@@ -92,6 +94,7 @@
       c.style.minHeight = '';
       c.classList.add('card-in');
       setTimeout(() => c.classList.remove('card-in'), 600);
+      keep();
     },
     row(id) { const m = (read()[page] || was)?.[id]; return m?.h ? m.s || 'auto' : ''; },
     hold(c, id) {

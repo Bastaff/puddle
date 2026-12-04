@@ -57,9 +57,9 @@ export function mergeRuns(runs) {
 }
 
 export function rhythm(rows, { now = Date.now(), tz = 0 } = {}) {
-  const segs = rows.runs ? mergeRuns(rows.runs) : activeSegments(rows);
-  const hours = perHour(segs, tz);
-  const since = segs.length ? segs[0][0] : null;
+  const segs = rows.hours ? [] : rows.runs ? mergeRuns(rows.runs) : activeSegments(rows);
+  const hours = rows.hours || perHour(segs, tz);
+  const since = rows.hours ? rows.since ?? null : segs.length ? segs[0][0] : null;
   const today = dayKey(now, tz), minuteNow = Math.floor((local(now, tz) % DAY) / MIN);
   const firstDay = since ? dayKey(since, tz) : today;
   const known = (key) => key >= firstDay && key < today;

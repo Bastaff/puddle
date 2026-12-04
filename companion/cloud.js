@@ -5,14 +5,14 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { agent as agentOf } from '../collector/agents.js';
+import { theSigner } from './signer.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HOSTED = (() => { try { return fs.readFileSync(path.join(HERE, 'SERVICE'), 'utf8').split('\n').map((s) => s.trim().replace(/\/+$/, '')).filter((s) => /^https:\/\//.test(s)); } catch { return []; } })();
-const DEV = ['http://127.0.0.1:4500', 'http://localhost:4500'];
 export function allowedUrl(u, env = process.env, hosted = HOSTED) {
   const extra = String(env.PUDDLE_ALLOWED_URLS || '').split(',').map((s) => s.trim()).filter(Boolean);
   const clean = String(u || '').replace(/\/+$/, '');
-  return [...hosted, ...DEV, ...extra].includes(clean) ? clean : null;
+  return [...hosted, ...extra].includes(clean) ? clean : null;
 }
 
 export const serviceUrl = (env = process.env, hosted = HOSTED) => allowedUrl(env.PUDDLE_SERVICE_URL, env, hosted) || hosted[0] || null;
@@ -32,7 +32,7 @@ export function toShare(team = {}) {
   return share;
 }
 
-export function makeCloud({ dir, env = process.env, fetchImpl = fetch, log = () => {} }) {
+export function makeCloud({ dir, env = process.env, fetchImpl = fetch, log = () => {}, signer = theSigner(), ingest = null }) {
   const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8').trim(); } catch { return null; } };
   const inviteFile = path.join(dir, 'invite.json');
   const emailFile = path.join(dir, 'email');
@@ -55,9 +55,28 @@ export function makeCloud({ dir, env = process.env, fetchImpl = fetch, log = () 
   const call = async (method, p, body) => {
     const url = read('url'), token = read('token');
     if (!url || !token) return { status: 401, data: { error: 'This computer isn\'t connected yet.' } };
-    const r = await fetchImpl(url + p, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15_000) });
-    return { status: r.status, data: await r.json().catch(() => ({})) };
+    const text = body ? JSON.stringify(body) : undefined;
+    const sig = await signer.sign(method, p, text || '');
+    const r = await fetchImpl(url + p, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-puddle-sig': sig || (signer.enabled ? 'none' : 'off') }, body: text, signal: AbortSignal.timeout(15_000) });
+    signer.nonce(r.headers?.get?.('x-puddle-nonce'));
+    const data = await r.json().catch(() => ({}));
+    if (r.headers?.get?.('x-puddle-device') === 'register') register().catch((e) => log(`device: ${e.message}`));
+    return { status: r.status, data };
   };
+  let registering = false;
+  async function register() {
+    if (registering || !signer.enabled) return;
+    registering = true;
+    try {
+      const d = await signer.device();
+      if (!d?.pub) { log(`device key: ${d?.tier || 'none'}`); return; }
+      const c = await call('POST', '/api/app/device/challenge', {});
+      if (c.status !== 200 || !c.data?.challenge) return;
+      const a = await signer.attest(c.data.challenge);
+      const r = await call('POST', '/api/app/device', { pub: d.pub, tier: d.tier, challenge: c.data.challenge, keyId: a?.keyId || null, attestation: a?.attestation || null, attestError: a?.error ? String(a.error).slice(0, 120) : null });
+      log(`device key registered (${d.tier}${a?.attestation ? ', attested' : ''}): ${r.status}`);
+    } finally { registering = false; }
+  }
 
   let syncing = false;
   const CONTEXT_BATCH = 100, CONTEXT_GAP = 500;
@@ -189,7 +208,8 @@ export function makeCloud({ dir, env = process.env, fetchImpl = fetch, log = () 
     credentials: () => ({ token: read('token'), url: read('url') }),
     async connectAgent(only) {
       if (env.PUDDLE_DEV || !this.connected()) return { ok: false, text: 'not connected' };
-      return new Promise((resolve) => execFile('sh', [plugin, 'connect'], { env: { ...env, PUDDLE_ONLY: only, PUDDLE_TOKEN: read('token'), PUDDLE_URL: read('url'), PUDDLE_DIR: dir } },
+      const via = ingest?.() || null;
+      return new Promise((resolve) => execFile('sh', [plugin, 'connect'], { env: { ...env, PUDDLE_ONLY: only, PUDDLE_TOKEN: read('token'), PUDDLE_URL: read('url'), PUDDLE_DIR: dir, ...(via ? { PUDDLE_INGEST: via.url, PUDDLE_INGEST_TOKEN: via.token } : {}) } },
         (err, stdout, stderr) => resolve({ ok: !err, text: String(stdout || '') + String(stderr || '') })));
     },
     async refreshStatusLine() {
@@ -199,8 +219,29 @@ export function makeCloud({ dir, env = process.env, fetchImpl = fetch, log = () 
     async plan(reading) { return this.connected() ? call('POST', '/api/plan', reading) : { status: 401 }; },
     async dashboardLink(next) { return this.connected() ? call('POST', '/api/auth/device-link', next ? { next } : undefined) : { status: 401, data: {} }; },
     async nav() { return this.connected() ? call('GET', '/api/app/nav') : { status: 401, data: {} }; },
+    async forward(p, body, { encoding = null, type = 'application/json', plain = body } = {}) {
+      const url = read('url'), token = read('token');
+      if (!url || !token) return { status: 401 };
+      const sig = await signer.sign('POST', p, plain);
+      const r = await fetchImpl(url + p, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': type, ...(encoding ? { 'content-encoding': encoding } : {}), 'x-puddle-sig': sig || (signer.enabled ? 'none' : 'off') }, body, signal: AbortSignal.timeout(30_000) });
+      signer.nonce(r.headers?.get?.('x-puddle-nonce'));
+      if (r.headers?.get?.('x-puddle-device') === 'register') register().catch(() => {});
+      await r.arrayBuffer().catch(() => null);
+      return { status: r.status };
+    },
+    async report(body) {
+      if (this.connected()) return call('POST', '/api/app/report', body);
+      const base = serviceUrl(env); if (!base) return { status: 0, data: {} };
+      const text = JSON.stringify(body), sig = await signer.sign('POST', '/api/app/report', text);
+      const r = await fetchImpl(base + '/api/app/report', { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle-sig': sig || (signer.enabled ? 'none' : 'off') }, body: text, signal: AbortSignal.timeout(30_000) });
+      return { status: r.status, data: await r.json().catch(() => ({})) };
+    },
     async alive(report = null) { return this.connected() ? call('POST', '/api/app/alive', report || {}) : { status: 401 }; },
-    async share(action, body = {}) { return action ? call('POST', '/api/me/share', { action, ...(action === 'show' ? { show: body.show } : action === 'line' ? { line: String(body.line ?? '').slice(0, 200) } : {}) }) : call('GET', '/api/me/share'); },
+    async share(action, body = {}) {
+      const extra = action === 'show' ? { show: body.show } : action === 'line' ? { line: String(body.line ?? '').slice(0, 200) } : action === 'handle' ? { handle: String(body.handle ?? '').slice(0, 60) }
+        : action === 'index' ? { on: Boolean(body.on) } : action === 'links' ? { links: Object.fromEntries(['github', 'x', 'site'].map((k) => [k, String(body.links?.[k] ?? '').slice(0, 200)])) } : {};
+      return action ? call('POST', '/api/me/share', { action, ...extra }) : call('GET', '/api/me/share');
+    },
     async layouts() { return call('GET', '/api/me/layout'); },
     async setLayout(body) { return call('POST', '/api/me/layout', body); },
     async join(code, team) {

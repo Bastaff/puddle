@@ -175,6 +175,10 @@ const MAC_ERRORS = { 'plan-send': 'sending plan limits', contexts: 'sending proj
 const hhmm = (t, tzMin) => { const d = new Date(t + tzMin * 60_000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
 const dayOf = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 export function setupRules(s, row, { latest = {}, now = Date.now(), tzMin = 0 } = {}) {
+  return [];
+}
+
+export function setupFacts(s, row, { latest = {}, now = Date.now(), tzMin = 0 } = {}) {
   if (!s) return [];
   const out = [], r = s.report || null, day = 864e5;
   const recent = row?.now?.lastTs && now - row.now.lastTs < day;

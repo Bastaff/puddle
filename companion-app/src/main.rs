@@ -10,7 +10,6 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, PhysicalPosition, Rect, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 const DEV: bool = option_env!("PUDDLE_DEV").is_some() || option_env!("JOULE_DEV").is_some();
-const CHECKOUT: &str = if DEV || cfg!(debug_assertions) { env!("CARGO_MANIFEST_DIR") } else { "" };
 const API: &str = if DEV { "127.0.0.1:4610" } else { "127.0.0.1:4600" };
 const POPOVER: (f64, f64) = (328.0, 560.0);
 const POPOVER_MARGIN: f64 = 14.0;
@@ -80,20 +79,52 @@ fn bar_dark(app: &AppHandle) -> Option<bool> {
 }
 #[cfg(not(target_os = "macos"))]
 fn bar_dark(_: &AppHandle) -> Option<bool> { None }
+static FRAMES: std::sync::Mutex<Vec<Image<'static>>> = std::sync::Mutex::new(Vec::new());
+fn set_tray_frames(app: &AppHandle, data: &str) {
+    use base64::Engine;
+    let frames: Vec<Image<'static>> = data.split('.').filter_map(|f| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(f).ok()).filter_map(|b| Image::from_bytes(&b).ok()).take(12).collect();
+    let Some(first) = frames.first().cloned() else { return };
+    *FRAMES.lock().unwrap() = frames;
+    if let Some(tray) = app.tray_by_id("puddle") { let _ = tray.set_icon(Some(first)); let _ = tray.set_icon_as_template(false); }
+}
+fn animate_tray(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut i = 0usize;
+        loop {
+            let n = FRAMES.lock().unwrap().len();
+            if n < 2 { std::thread::sleep(Duration::from_millis(500)); continue; }
+            std::thread::sleep(Duration::from_millis(700));
+            i = (i + 1) % n;
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                let f = FRAMES.lock().unwrap().get(i).cloned();
+                if let (Some(f), Some(tray)) = (f, a.tray_by_id("puddle")) { let _ = tray.set_icon(Some(f)); }
+            });
+        }
+    });
+}
 fn watch_menu_bar(app: &AppHandle) {
     use std::sync::atomic::{AtomicU8, Ordering};
     static SHOWN: AtomicU8 = AtomicU8::new(2);
+    animate_tray(app);
     let app = app.clone();
     std::thread::spawn(move || {
-        let mut first = true;
+        let mut tick = 0u32;
         loop {
-            std::thread::sleep(if first { Duration::from_millis(400) } else { Duration::from_secs(2) });
-            first = false;
+            std::thread::sleep(if tick == 0 { Duration::from_millis(400) } else { Duration::from_secs(2) });
+            let due = tick % 5 == 0;
+            tick += 1;
             let a = app.clone();
             let _ = app.run_on_main_thread(move || {
                 let dark = bar_dark(&a).unwrap_or_else(mac_dark);
-                if SHOWN.swap(dark as u8, Ordering::Relaxed) == dark as u8 { return; }
-                if let Some(tray) = a.tray_by_id("puddle") { let _ = tray.set_icon(Some(tray_icon(dark))); let _ = tray.set_icon_as_template(false); }
+                let changed = SHOWN.swap(dark as u8, Ordering::Relaxed) != dark as u8;
+                if changed && FRAMES.lock().unwrap().is_empty() {
+                    if let Some(tray) = a.tray_by_id("puddle") { let _ = tray.set_icon(Some(tray_icon(dark))); let _ = tray.set_icon_as_template(false); }
+                }
+                if changed || due {
+                    if let Some(w) = a.get_webview_window("popover") { let _ = w.eval(&format!("window.trayTick && window.trayTick({dark})")); }
+                }
             });
         }
     });
@@ -119,6 +150,92 @@ fn watch_theme(app: &AppHandle) {
     });
 }
 
+mod seal { include!(concat!(env!("OUT_DIR"), "/seal.rs")); }
+mod sign;
+
+const AGENT: &str = if DEV { "rip.puddle.mac.dev.collector" } else { "rip.puddle.mac.collector" };
+static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+extern "C" fn on_term(_: libc::c_int) { STOP.store(true, std::sync::atomic::Ordering::SeqCst); }
+fn stopping() -> bool { STOP.load(std::sync::atomic::Ordering::SeqCst) }
+
+fn agent(op: &str) -> String {
+    let v = sign::agent(op, &format!("{AGENT}.plist"));
+    if let Some(e) = v["error"].as_str() { eprintln!("puddle: background collector {op}: {e}"); }
+    v["status"].as_str().unwrap_or("unknown").to_string()
+}
+
+fn kickstart(restart: bool) {
+    let target = format!("gui/{}/{AGENT}", unsafe { libc::getuid() });
+    let mut c = std::process::Command::new("/bin/launchctl");
+    c.arg("kickstart");
+    if restart { c.arg("-k"); }
+    let _ = c.arg(target).status();
+}
+
+fn built_of(res: &std::path::Path) -> u64 {
+    std::fs::read_to_string(res.join("companion").join("BUILT")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+}
+
+fn collector_main() -> ! {
+    unsafe {
+        libc::signal(libc::SIGTERM, on_term as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        libc::signal(libc::SIGINT, on_term as extern "C" fn(libc::c_int) as libc::sighandler_t);
+    }
+    move_data_dir();
+    let mut backoff = 2u64;
+    loop {
+        if stopping() { std::process::exit(0); }
+        let started = std::time::Instant::now();
+        let mut child = if local("GET", "/api/choices").is_some() { None } else { spawn_helper(true) };
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            if stopping() {
+                if let Some(c) = child.as_mut() { local("POST", "/api/bye"); let _ = c.kill(); let _ = c.wait(); }
+                std::process::exit(0);
+            }
+            match child.as_mut() {
+                Some(c) => if let Ok(Some(_)) = c.try_wait() { break; },
+                None => { std::thread::sleep(Duration::from_secs(5)); if local("GET", "/api/choices").is_none() { break; } }
+            }
+        }
+        if started.elapsed() > Duration::from_secs(600) { backoff = 2; }
+        eprintln!("puddle collector: the helper stopped; starting it again in {backoff} s");
+        for _ in 0..backoff * 4 { if stopping() { std::process::exit(0); } std::thread::sleep(Duration::from_millis(250)); }
+        backoff = (backoff * 2).min(60);
+    }
+}
+
+const GROUP: &str = if DEV { "QTZU933VL4.rip.puddle.mac.dev" } else { "QTZU933VL4.rip.puddle.mac" };
+static SIGNER: std::sync::OnceLock<std::sync::Arc<sign::Signer>> = std::sync::OnceLock::new();
+
+const PASS_ENV: [&str; 14] = ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME",
+    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_API_KEY"];
+
+fn seal_files(dir: &std::path::Path, rel: &str, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') { continue; }
+        let r = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+        if e.path().is_dir() { seal_files(&e.path(), &r, out); } else { out.push(r); }
+    }
+}
+
+fn seal_check(res: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let (mut edited, mut missing) = (0, 0);
+    for (rel, want) in seal::SEAL {
+        match std::fs::read(res.join(rel)) {
+            Ok(b) => { if format!("{:x}", Sha256::digest(&b)) != *want { edited += 1; } }
+            Err(_) => missing += 1,
+        }
+    }
+    let mut have = Vec::new();
+    seal_files(res, "", &mut have);
+    let added = have.iter().filter(|f| !seal::SEAL.iter().any(|(r, _)| r == f)).count();
+    if edited + missing + added == 0 { "ok".into() } else { format!("edited:{edited},missing:{missing},added:{added}") }
+}
+
 fn local(method: &str, path: &str) -> Option<String> {
     http(API, method, path, "")
 }
@@ -135,33 +252,53 @@ fn http(host: &str, method: &str, path: &str, extra_headers: &str) -> Option<Str
     ok.then(|| body.to_string())
 }
 
-fn ensure_services(app: &AppHandle) -> Option<std::process::Child> {
+fn ensure_services(_app: &AppHandle) -> Option<std::process::Child> {
     if local("GET", "/api/choices").is_some() {
         return None;
     }
-    let res = app.path().resource_dir().ok().map(|d| d.join("app"));
+    spawn_helper(false)
+}
+
+fn bundle_res() -> Option<std::path::PathBuf> {
+    std::env::current_exe().ok().and_then(|e| e.parent()?.parent().map(|c| c.join("Resources").join("app")))
+}
+
+fn spawn_helper(collector: bool) -> Option<std::process::Child> {
+    let res = bundle_res();
     let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf()));
     if let (Some(res), Some(exe_dir)) = (res, exe_dir) {
         let server = res.join("companion").join("server.js");
         let node = exe_dir.join("node");
         if server.exists() && node.exists() {
-            let path = format!("{}:{}", exe_dir.display(), std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()));
+            let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin:{}", exe_dir.display(), std::env::var("PATH").unwrap_or_default());
             let log = data_dir();
             if let Some(l) = &log { let _ = std::fs::create_dir_all(l); }
             let out = log.and_then(|l| std::fs::OpenOptions::new().create(true).append(true).open(l.join("companion.log")).ok());
             let mut cmd = std::process::Command::new(&node);
-            cmd.arg("--disable-warning=ExperimentalWarning").arg(&server)
+            cmd.env_clear();
+            for k in PASS_ENV { if let Some(v) = std::env::var_os(k) { cmd.env(k, v); } }
+            cmd.arg("--disable-warning=ExperimentalWarning").arg("--disable-sigusr1").arg(&server)
                 .env("PATH", path)
                 .env("PUDDLE_PLUGIN_BIN", res.join("plugin").join("bin").join("puddle"))
+                .env("PUDDLE_SIGNER", "pipe")
+                .env("PUDDLE_COLLECTOR", if collector { "1" } else { "0" })
+                .env("PUDDLE_COLLECTOR_LABEL", AGENT)
                 .current_dir(&res);
+            let seal = if DEV { "dev".to_string() } else { seal_check(&res) };
+            cmd.env("PUDDLE_SEAL", &seal);
             if let Some(d) = data_dir() { cmd.env("PUDDLE_DIR", d); }
             if DEV {
                 cmd.env("PORT", "4610").env("PUDDLE_DEV", "1");
-                if !CHECKOUT.is_empty() && std::path::Path::new(CHECKOUT).join("../service/server.js").exists() { cmd.env("PUDDLE_SERVICE_URL", "http://localhost:4500"); }
+                if let Some(site) = option_env!("PUDDLE_DEV_SITE") { cmd.env("PUDDLE_SERVICE_URL", site).env("PUDDLE_ALLOWED_URLS", site); }
             }
-            if let Some(f) = out { if let Ok(f2) = f.try_clone() { cmd.stdout(f).stderr(f2); } }
+            let log_out = out.as_ref().and_then(|f| f.try_clone().ok());
+            if let Some(f) = out { cmd.stderr(f); }
+            cmd.stdout(std::process::Stdio::piped()).stdin(std::process::Stdio::piped());
             match cmd.spawn() {
-                Ok(child) => {
+                Ok(mut child) => {
+                    let signer = SIGNER.get_or_init(|| sign::Signer::new(GROUP, seal.clone(), data_dir()));
+                    signer.set_seal(seal);
+                    if let (Some(o), Some(i)) = (child.stdout.take(), child.stdin.take()) { signer.serve(o, i, log_out); }
                     for _ in 0..40 { if local("GET", "/api/choices").is_some() { break; } std::thread::sleep(Duration::from_millis(150)); }
                     return Some(child);
                 }
@@ -170,12 +307,11 @@ fn ensure_services(app: &AppHandle) -> Option<std::process::Child> {
             return None;
         }
     }
-    if CHECKOUT.is_empty() { eprintln!("puddle: the bundled helper is missing"); return None; }
-    let script = std::path::Path::new(CHECKOUT).join("../scripts/up.mjs");
+    let Some(script) = option_env!("PUDDLE_DEV_START").filter(|_| DEV || cfg!(debug_assertions)) else { eprintln!("puddle: the bundled helper is missing"); return None; };
     let path = format!("/opt/homebrew/bin:/usr/local/bin:{}", std::env::var("PATH").unwrap_or_default());
     match std::process::Command::new("node").arg(&script).env("PATH", path).output() {
         Ok(o) => eprintln!("puddle: started services: {}", String::from_utf8_lossy(&o.stdout).trim()),
-        Err(e) => eprintln!("puddle: couldn't start services ({e}); run `npm run up`"),
+        Err(e) => eprintln!("puddle: couldn't start services ({e})"),
     }
     None
 }
@@ -226,8 +362,8 @@ fn url(path: &str) -> WebviewUrl {
 fn on_action(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'static {
     let app = app.clone();
     move |url: &tauri::Url| {
-        let Some(action) = url.path().strip_prefix("/__joule/") else { return true };
-        eprintln!("puddle: action {action}");
+        let Some(action) = url.path().strip_prefix("/__puddle/").or_else(|| url.path().strip_prefix("/__joule/")) else { return true };
+        if !action.starts_with("tray_") { eprintln!("puddle: action {action}"); }
         let app = app.clone();
         let action = action.to_string();
         let _ = app.clone().run_on_main_thread(move || match action.as_str() {
@@ -235,12 +371,14 @@ fn on_action(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'static {
             "open_settings" => open_settings(app),
             "open_account" => open_view(&app, &format!("{ME}go?to=%2Fsettings")),
             "open_dashboard" => open_dashboard(app),
+            "open_report" => open_view(&app, &format!("{ME}mac#report")),
+            t if t.starts_with("tray_") => set_tray_frames(&app, &t[5..]),
             "open_me" => open_me(&app),
             "connect" => connect_in_browser(),
             t if t.starts_with("theme_") => set_theme(&t[6..]),
             "splash_done" => paint_bg(&app),
             "quit" => app.exit(0),
-            "uninstall" => { set_open_at_login(&app, false); app.exit(0) }
+            "uninstall" => { agent("unregister"); set_open_at_login(&app, false); app.exit(0) }
             "close_main" => if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); },
             "hide_popover" => if let Some(w) = app.get_webview_window("popover") { let _ = w.hide(); },
             t if t.starts_with("popover_h_") => if let (Some(w), Ok(h)) = (app.get_webview_window("popover"), t[10..].parse::<f64>()) {
@@ -326,12 +464,42 @@ fn toggle_popover(app: &AppHandle, rect: Rect) {
 }
 
 fn onboarding_done(app: AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.hide();
-    }
     set_open_at_login(&app, true);
-    open_me(&app);
     update_title(&app);
+    let Some(w) = app.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false)) else { open_me(&app); return };
+    let (Ok(p0), Ok(s0)) = (w.outer_position(), w.inner_size()) else { let _ = w.hide(); open_me(&app); return };
+    let to = me_frame(&w, p0, s0);
+    std::thread::spawn(move || {
+        let steps = 26;
+        for i in 1..=steps {
+            let e = 1.0 - (1.0 - i as f64 / steps as f64).powi(3);
+            let mix = |a: f64, b: f64| a + (b - a) * e;
+            let _ = w.set_position(PhysicalPosition::new(mix(p0.x as f64, to.0 as f64).round() as i32, mix(p0.y as f64, to.1 as f64).round() as i32));
+            let _ = w.set_size(tauri::PhysicalSize::new(mix(s0.width as f64, to.2 as f64).round() as u32, mix(s0.height as f64, to.3 as f64).round() as u32));
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || open_view_at(&a, &format!("{ME}?hello"), Some(to)));
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let _ = w.hide();
+        let _ = w.set_size(s0);
+        let _ = w.set_position(p0);
+    });
+}
+
+fn me_frame(w: &WebviewWindow, p0: PhysicalPosition<i32>, s0: tauri::PhysicalSize<u32>) -> (i32, i32, u32, u32) {
+    if let Some(f) = saved_place(w) { return f; }
+    let scale = w.scale_factor().unwrap_or(2.0);
+    let (mut width, mut height, bar, pad) = (1240.0 * scale, 860.0 * scale, 28.0 * scale, 24.0 * scale);
+    let (cx, cy) = (p0.x as f64 + s0.width as f64 / 2.0, p0.y as f64 + (s0.height as f64 + bar) / 2.0);
+    let Ok(Some(m)) = w.current_monitor() else { return ((cx - width / 2.0) as i32, (cy - height / 2.0) as i32, width as u32, height as u32) };
+    let a = m.work_area();
+    let (ax, ay, aw, ah) = (a.position.x as f64, a.position.y as f64, a.size.width as f64, a.size.height as f64);
+    width = width.min(aw - 2.0 * pad);
+    height = height.min(ah - 2.0 * pad - bar);
+    let x = (cx - width / 2.0).clamp(ax + pad, ax + aw - pad - width);
+    let y = (cy - (height + bar) / 2.0).clamp(ay + pad, ay + ah - pad - height - bar);
+    (x.round() as i32, y.round() as i32, width.round() as u32, height.round() as u32)
 }
 
 fn read_place() -> Option<serde_json::Value> {
@@ -348,18 +516,27 @@ fn save_place(w: &WebviewWindow, open: bool) {
     v["open"] = open.into();
     let _ = std::fs::write(file, v.to_string());
 }
+fn on_screen(w: &WebviewWindow, x: i64, y: i64) -> bool {
+    w.available_monitors().unwrap_or_default().iter().any(|m| {
+        let (p, s) = (m.position(), m.size());
+        x + 40 >= p.x as i64 && x + 40 < p.x as i64 + s.width as i64 && y + 10 >= p.y as i64 && y + 10 < p.y as i64 + s.height as i64
+    })
+}
+fn saved_place(w: &WebviewWindow) -> Option<(i32, i32, u32, u32)> {
+    let v = read_place()?;
+    let (x, y, width, height) = (v["x"].as_i64()?, v["y"].as_i64()?, v["w"].as_u64()?, v["h"].as_u64()?);
+    on_screen(w, x, y).then_some((x as i32, y as i32, width as u32, height as u32))
+}
 fn restore_place(w: &WebviewWindow) {
     let Some(v) = read_place() else { return };
     let (Some(x), Some(y), Some(width), Some(height)) = (v["x"].as_i64(), v["y"].as_i64(), v["w"].as_u64(), v["h"].as_u64()) else { return };
-    let on_screen = w.available_monitors().unwrap_or_default().iter().any(|m| {
-        let (p, s) = (m.position(), m.size());
-        x + 40 >= p.x as i64 && x + 40 < p.x as i64 + s.width as i64 && y + 10 >= p.y as i64 && y + 10 < p.y as i64 + s.height as i64
-    });
     let _ = w.set_size(tauri::PhysicalSize::new(width as u32, height as u32));
-    if on_screen { let _ = w.set_position(PhysicalPosition::new(x as i32, y as i32)); }
+    if on_screen(w, x, y) { let _ = w.set_position(PhysicalPosition::new(x as i32, y as i32)); }
 }
 
-fn open_view(app: &AppHandle, url: &str) {
+fn open_view(app: &AppHandle, url: &str) { open_view_at(app, url, None); }
+
+fn open_view_at(app: &AppHandle, url: &str, frame: Option<(i32, i32, u32, u32)>) {
     if let Some(p) = app.get_webview_window("popover") {
         let _ = p.hide();
     }
@@ -390,6 +567,10 @@ fn open_view(app: &AppHandle, url: &str) {
             Err(e) => { eprintln!("puddle: window: {e}"); return; }
         },
     };
+    if let Some((x, y, width, height)) = frame {
+        let _ = w.set_size(tauri::PhysicalSize::new(width, height));
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+    }
     let _ = w.show();
     let _ = w.set_focus();
     save_place(&w, true);
@@ -494,7 +675,18 @@ fn check_update(app: &AppHandle) {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--check-seal") {
+        let res = std::env::current_exe().ok().and_then(|e| e.parent()?.parent().map(|c| c.join("Resources").join("app")));
+        let r = res.map(|r| seal_check(&r)).unwrap_or_else(|| "missing".into());
+        println!("{r}");
+        std::process::exit(if r == "ok" { 0 } else { 1 });
+    }
+    if std::env::args().any(|a| a == "--collector") { collector_main(); }
+    if std::env::args().any(|a| a == "--remove-collector") { println!("{}", agent("unregister")); std::process::exit(0); }
     move_data_dir();
+    let collector = match agent("status").as_str() { "enabled" => "enabled".to_string(), "unsupported" => "unsupported".to_string(), _ => agent("register") };
+    let approval = collector == "approval";
+    let collector = collector == "enabled";
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let links: Vec<String> = argv.into_iter().filter(|a| SCHEMES.iter().any(|s| a.starts_with(&format!("{s}://")))).collect();
@@ -503,7 +695,7 @@ fn main() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_notification::init())
-        .setup(|app| {
+        .setup(move |app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Regular);
             watch_theme(app.handle());
@@ -521,15 +713,20 @@ fn main() {
             };
             let login = CheckMenuItem::with_id(app, "login", "Open at login", true, at_login, None::<&str>)?;
             app.manage(LoginItem(login.clone()));
+            let report = MenuItem::with_id(app, "report", "Report a problem…", true, None::<&str>)?;
             let remove = MenuItem::with_id(app, "remove", "Remove Puddle…", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Puddle", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let menu = if DEV {
                 let reset = MenuItem::with_id(app, "reset", "Reset onboarding (dev)", true, None::<&str>)?;
-                Menu::with_items(app, &[&me, &dash, &sep, &open, &check, &login, &reset, &PredefinedMenuItem::separator(app)?, &remove, &quit])?
+                Menu::with_items(app, &[&me, &dash, &sep, &open, &check, &login, &reset, &PredefinedMenuItem::separator(app)?, &report, &remove, &quit])?
             } else {
-                Menu::with_items(app, &[&me, &dash, &sep, &open, &check, &login, &PredefinedMenuItem::separator(app)?, &remove, &quit])?
+                Menu::with_items(app, &[&me, &dash, &sep, &open, &check, &login, &PredefinedMenuItem::separator(app)?, &report, &remove, &quit])?
             };
+            if approval {
+                let allow = MenuItem::with_id(app, "allow_bg", "Allow Puddle to keep counting in the background…", true, None::<&str>)?;
+                menu.prepend(&allow)?;
+            }
             let upd = MenuItem::with_id(app, "update", "Install update…", true, None::<&str>)?;
             app.manage(UpdateMenu { menu: menu.clone(), item: upd, shown: std::sync::Mutex::new(None) });
 
@@ -546,6 +743,8 @@ fn main() {
                         "me" => open_me(&app),
                         "dash" => open_dashboard(app.clone()),
                         "open" => open_settings(app.clone()),
+                        "report" => open_view(&app, &format!("{ME}mac#report")),
+                        "allow_bg" => { agent("settings"); }
                         "check" => check_now(&app),
                         "reset" => show_main(&app, "/?app&reset"),
                         "remove" => show_main(&app, "/?app&remove"),
@@ -569,8 +768,39 @@ fn main() {
                 })
                 .build(app)?;
 
-            let child = ensure_services(app.handle());
+            let child = if collector {
+                let mut up = false;
+                for i in 0..100 {
+                    if local("GET", "/api/choices").is_some() { up = true; break; }
+                    if i == 20 { kickstart(false); }
+                    if i == 50 { eprintln!("puddle: the background collector isn't answering; registering it again"); agent("unregister"); agent("register"); }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                if up { None } else { eprintln!("puddle: the background collector didn't answer; running the helper here"); ensure_services(app.handle()) }
+            } else { ensure_services(app.handle()) };
             app.manage(Companion(std::sync::Mutex::new(child)));
+            if collector {
+                let h = app.handle().clone();
+                std::thread::spawn(move || {
+                    let mine = bundle_res().map(|r| built_of(&r)).unwrap_or(0);
+                    let mut down = 0;
+                    loop {
+                        std::thread::sleep(Duration::from_secs(30));
+                        let owns = h.try_state::<Companion>().map(|s| s.0.lock().map(|g| g.is_some()).unwrap_or(false)).unwrap_or(false);
+                        if owns { continue; }
+                        let st = local("GET", "/api/status").and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok());
+                        let Some(st) = st else { down += 1; if down >= 2 { kickstart(down % 4 == 0); } continue };
+                        down = 0;
+                        let theirs = st["built"].as_u64().unwrap_or(0);
+                        if theirs > mine && mine > 0 {
+                            if let Some(app_path) = std::env::current_exe().ok().and_then(|e| e.parent()?.parent()?.parent().map(|p| p.to_path_buf())) {
+                                let _ = std::process::Command::new("/bin/sh").arg("-c").arg(format!("sleep 1; /usr/bin/open -n \"{}\"", app_path.display().to_string().replace('"', "\\\""))).spawn();
+                                h.exit(0);
+                            }
+                        } else if mine > theirs && theirs > 0 { kickstart(true); }
+                    }
+                });
+            }
             {
                 let h = app.handle().clone();
                 std::thread::spawn(move || loop {
@@ -629,7 +859,7 @@ fn main() {
                     let _ = h.run_on_main_thread(move || {
                         let w = main_window(&h2);
                         eprintln!("selftest: main visible before = {:?}", w.is_visible());
-                        let _ = w.eval("location.href = '/__joule/onboarding_done'");
+                        let _ = w.eval("location.href = '/__puddle/onboarding_done'");
                     });
                     std::thread::sleep(Duration::from_secs(3));
                     let h3 = h.clone();
@@ -656,7 +886,7 @@ fn main() {
             }
             if let tauri::RunEvent::Exit = event {
                 if let Some(c) = app.try_state::<Companion>() {
-                    if let Some(mut child) = c.0.lock().ok().and_then(|mut g| g.take()) { let _ = child.kill(); }
+                    if let Some(mut child) = c.0.lock().ok().and_then(|mut g| g.take()) { local("POST", "/api/bye"); let _ = child.kill(); }
                 }
             }
         });

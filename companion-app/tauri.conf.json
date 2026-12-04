@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Puddle",
   "version": "../package.json",
-  "identifier": "app.joule.companion",
+  "identifier": "rip.puddle.mac",
   "build": {
     "frontendDist": "../companion/public",
     "beforeBuildCommand": "node scripts/stamp-version.mjs"
@@ -27,7 +27,10 @@
     "macOS": {
       "minimumSystemVersion": "12.0",
       "signingIdentity": "-",
-      "entitlements": "Entitlements.plist"
+      "entitlements": "Entitlements.plist",
+      "files": {
+        "Library/LaunchAgents/rip.puddle.mac.collector.plist": "agents/rip.puddle.mac.collector.plist"
+      }
     },
     "externalBin": [
       "binaries/node"

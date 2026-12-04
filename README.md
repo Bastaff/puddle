@@ -1,9 +1,9 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)" srcset="assets/readme/logo-dark.png">
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/logo-dark.gif">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/logo-dark-live.png">
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/logo-light.png">
-    <img src="assets/readme/logo-light.gif" width="100%" alt="Puddle's logo among a few of its cards: today hour by hour, days worked, plan limits, hands-off, leverage and lines shipped">
+    <img src="assets/readme/logo-light-live.png" width="100%" alt="Puddle">
   </picture>
 </p>
 
@@ -12,23 +12,30 @@
 <p align="center"><em>Work has changed. See it differently.</em></p>
 
 <p align="center">
+  <strong>Local-first analytics for agentic work.</strong><br>
+  Understand where your agent hours go, spot what slows runs down, and stay ahead of plan limits—without leaving your Mac.
+</p>
+
+<p align="center">
   <a href="../../releases/latest"><img src="assets/readme/download-mac.png" width="234" alt="Download for Mac"></a>
 </p>
 
 <p align="center">
-  Free and open source · or get it at <a href="https://puddle.rip">puddle.rip</a>
+  MIT Open Source · <a href="https://puddle.rip">puddle.rip</a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20silicon-111111?style=flat-square" alt="macOS, Apple silicon">
-  <img src="https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Codex-111111?style=flat-square" alt="Works with Claude Code and Codex">
+  <img src="https://img.shields.io/badge/supports-Claude%20%C2%B7%20Codex%20%C2%B7%20Antigravity-111111?style=flat-square" alt="Supports Claude, Codex, and Antigravity">
 </p>
 
 <p align="center">
   <picture>
+    <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)" srcset="assets/readme/scene-dark.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/scene-dark-live.png">
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/scene.png">
-    <img src="assets/readme/scene.gif" width="100%" alt="Puddle at work over a day: Today filling up hour by hour, you and the agent, days worked, lines shipped, steps per prompt and how much ran without asking; the team table, the team on a map and what needs a look">
+    <img src="assets/readme/scene-live.png" width="100%" alt="Puddle dashboard preview">
   </picture>
 </p>
 
@@ -36,73 +43,34 @@
 
 ---
 
-You work with coding agents every day. Puddle shows how much, and what kind of work: hours with your agents, what
-they spent them on, how often it went smoothly, your rhythm, your plan limits. It lives in the menu bar and needs
-nothing from you after the first click.
+A growing share of your work now happens inside autonomous agent sessions, yet most of it is still a black box. It is hard to tell how much time agents spend working versus waiting on you, which failing tools or approval loops are quietly eating your day, or how close you are to a usage cap before it cuts a session short.
 
-Keep it to yourself, share a live page to show off, or point a future employer at it: yes, you really do have the
-experience.
+**Puddle opens that box.** Open the app and your history is already waiting for you—pulled straight from the logs on your Mac, so you can see what is working and fix what is not without changing how you work.
 
-**It never reads your conversations.** No prompts, no answers, no code, no commands, no file contents. Counts and
-timings, plus the names that tell your work apart (each project's folder and repo name, each conversation's title as
-Claude Code shows it), and they stay on your Mac unless you sign in to share them. Every byte that can leave is listed in
-[DATA.md](DATA.md), next to the code that sends it.
+- **Ready the moment you open it** — Automatically picks up your existing sessions and brings all of your agents into one timeline.
+- **See real progress, not just token spend** — Compare active agent time against time spent waiting on approvals, track how far each prompt runs on its own, and see what actually shipped.
+- **Catch friction early** — Surface broken tools, retry loops, and approval bottlenecks before they waste an afternoon.
+- **Stay ahead of plan limits** — Watch your 5-hour and weekly usage windows with live reset countdowns so you never get cut off mid-task.
+- **Private by design** — Only counts, timings, tool and model names, and the names that tell your work apart (project folders, repos and conversation titles) are recorded. Your code, commands, and prompts are ignored on read and never leave your Mac. Audited in [DATA.md](DATA.md).
+- **Solo or with a team** — Works completely locally by default. Sign in only if you want to share a live public profile or give your team visibility into active work and shared limits.
 
 ## Install
 
 1. Download Puddle for Mac from [puddle.rip](https://puddle.rip) or the [latest release](../../releases/latest),
    double-click the zip and move **Puddle** to Applications.
-2. Open it. It finds Claude Code and Codex by itself and reads the session logs they already keep, so your past work
-   is there the first time you look.
+2. Open it. It finds Claude Code, Codex and Antigravity by itself and reads the session logs they already keep, so your
+   past work is there the first time you look.
 3. Sign in only if you want to share with a team or a live page. New agent sessions then report live.
 
 Needs a Mac with Apple silicon (M1 or newer) on macOS 12 or later, and
-[Claude Code](https://claude.com/claude-code) or [Codex](https://github.com/openai/codex).
+[Claude Code](https://claude.com/claude-code), [Codex](https://github.com/openai/codex) or Antigravity. Everything about
+your own work runs without an account.
 
 Only download Puddle from this repository's releases or puddle.rip.
 
 **What signing in changes:** to share, Puddle switches on Claude Code's and Codex's own usage reports in their settings
 files (backed up first). Signing out puts them back. Exactly what is written where:
 [DATA.md](DATA.md#what-signing-in-changes-on-your-mac).
-
-## What you see
-
-- **Today:** time with agents, hour by hour, against a usual day.
-- **You and the agent:** each day split into the time agents worked and the time they waited on you.
-- **What you built:** web, iOS app or code, with the checks, builds and edits behind each, and the languages edited.
-- **Shipped:** lines of code added, with commits, pushes and deploys.
-- **Days, Leverage, Your week, Hands-off:** which days you worked, how many agent steps each prompt bought, when you
-  usually work, and how much ran without asking you. All for the last 7, 30 or 90 days (7 when you
-  open it). You place each card where you want it and pull its corner to
-  resize it.
-- **Plan limits:** how close you are to your Claude and Codex limits, and when they reset.
-- **Your team:** who is working now, on which project, what needs a look, and everyone's limits.
-
-## Questions
-
-**How long until I see something?**
-Seconds. Puddle finds Claude Code and Codex on its own and reads the history they already keep.
-
-**Can I show it off?**
-Yes. Share a live page of your records from the last 30 days, with the parts you pick. Anyone with the link sees it
-update as you work.
-
-**How does it work for a team?**
-Create a team and invite people with a link. Everyone sees who is working now, on which project, what the agents are
-doing and who is close to a limit, while each person keeps their prompts and code to themselves.
-
-**Claude Code and Codex together?**
-Yes. Both land in the same view, so a day that mixes them reads as one day of work. Adding another agent is a few
-files: [docs/agents.md](docs/agents.md).
-
-**What does it cost?**
-Nothing. Puddle is free and open source, and teams are free during the beta.
-
-**Does it work offline?**
-Yes. Everything about your own work runs without an account. Signing in is only for live pages and teams.
-
-**Intel Mac, Windows, Linux?**
-Not yet. Puddle needs a Mac with Apple silicon (M1 or newer).
 
 ## Uninstall
 
@@ -113,26 +81,76 @@ Not yet. Puddle needs a Mac with Apple silicon (M1 or newer).
 
 From a terminal, `puddle off` does step 1's settings part.
 
-## Build it yourself
+## For developers
+
+### Build it yourself
 
 You need Node 22.13 or newer and Rust (`rustup`, with `cargo` on your PATH).
 
 ```bash
 npm ci
-npm test
-npm run dev:app
+npm test            # everything, a minute or two
+npm run dev:app     # builds and installs Puddle Dev next to Puddle
 ```
 
-`npm run dev:app` builds **Puddle Dev** ("DEV" in the menu bar) and installs it next to Puddle. A copy built from
-source has no website to sign in to: everything else works, and nothing leaves your Mac.
+**Puddle Dev** ("DEV" in the menu bar) keeps its own data in `~/.puddle-dev` and never changes your agents' settings,
+so you can try anything. A copy built from source has no website to sign in to: everything else works, and nothing
+leaves your Mac.
+
+### Tests
+
+```bash
+npm run test:changed               # the tests for what you changed, and why each runs
+npm run test:changed -- --dry      # only list them
+npm run test:changed -- --since main
+```
+
+[docs/testing.md](docs/testing.md) says which checks each kind of change needs.
+
+### How it works
+
+1. **Reading.** The helper finds the agents and reads the logs they already keep: `~/.claude/projects/` (Claude
+   Code), `~/.codex/sessions/` (Codex) and `~/.gemini/antigravity/` (Antigravity). Text is dropped as it's read
+   (`collector/backfill.js`, `collector/codex-backfill.js`, `collector/antigravity-backfill.js`).
+2. **Live.** After sign-in, Claude Code and Codex also send their own OpenTelemetry usage reports to the helper on
+   `127.0.0.1`, with prompt logging off (`collector/otlp.js`, `collector/codex.js`).
+3. **Storing.** Everything lands in SQLite at `~/.puddle/personal.db` (`collector/db.js`).
+4. **Showing.** The helper serves the pages in `collector/public/` (plain JS and CSS, no build step, libraries vendored).
+
+| | Puddle | Puddle Dev |
+|---|---|---|
+| Data | `~/.puddle` | `~/.puddle-dev` |
+| Helper API | `127.0.0.1:4600` | `127.0.0.1:4610` |
+| Me page | `127.0.0.1:4601` | `127.0.0.1:4611` |
+
+### Where things are
 
 | Folder | What it is |
 |---|---|
-| `companion-app/` | The menu bar app (Rust, Tauri): tray, windows, and the watchdog that keeps the helper running. |
+| `companion-app/` | The Mac app (Rust, Tauri): windows, and the watchdog that keeps the helper running. |
 | `companion/` | The helper (Node, bundled in the app): finds the agents and keeps them connected, Me, onboarding, updates. |
 | `collector/` | The engine and the pages: reading telemetry and session logs, storage, the numbers, the charts. |
 | `plugin/` | The `puddle` command and plugin for Claude Code and Codex. |
-| `test/` | `npm test` |
+| `test/` | The tests. |
+
+### The `puddle` command
+
+| Command | What it does |
+|---|---|
+| `puddle status` | Whether you're signed in, and whether Claude Code and Codex are connected. |
+| `puddle setup` | Signs in and connects Claude Code and Codex (the app does this for you when you sign in). |
+| `puddle off` | Puts Claude Code's and Codex's settings back and signs the command out. |
+
+### Adding an agent
+
+Cursor, Gemini CLI, anything with logs: [docs/agents.md](docs/agents.md) walks through the few files it takes.
+Open an issue first, so two people don't build the same one.
+
+### Rules for changes
+
+Counts, lengths and timings only, plus the few names [DATA.md](DATA.md) lists: never prompt or answer text, code,
+commands or file paths. Anything that leaves the Mac is listed in DATA.md next to the code that sends it. Pages load
+nothing from other sites. The details are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contributing
 

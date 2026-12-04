@@ -66,3 +66,20 @@ a.sh-go { text-decoration: none; }
 .sh-pick .sh-small { text-align: left; }
 .sh-preview .sh-what { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 @media (prefers-reduced-motion: reduce) { .sh-preview.on, .sh-preview.on .sh-live { animation: none; } .sh-part, .sh-tick, .sh-tick::after, .sh-mini { transition: none; } }
+
+.sh-handle { margin-top: 18px; }
+.sh-at { display: flex; align-items: center; background: var(--wash); border-radius: calc(12px * var(--sq)); box-shadow: inset 0 0 0 1.5px transparent; transition: box-shadow .15s; min-width: 0; }
+.sh-at:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--s2) 60%, transparent); }
+.sh-at span { flex: none; padding-left: 12px; font-size: 15px; font-weight: 700; color: var(--muted); white-space: nowrap; max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
+.sh-else .sh-at span { width: 5.5em; }
+.sh-line .sh-at input { flex: 1; min-width: 0; background: none; box-shadow: none; padding-left: 2px; }
+.sh-else .sh-at input { padding-left: 8px; }
+.sh-use { border: 0; background: none; font: inherit; font-weight: 800; color: var(--s2); padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.sh-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; cursor: pointer; }
+.sh-switch span { display: flex; flex-direction: column; gap: 2px; }
+.sh-switch b { font-size: 15px; font-weight: 800; }
+.sh-switch small { font-size: 12.5px; color: var(--muted); }
+.share-sheet .toggle { appearance: none; width: 40px; height: 24px; border-radius: calc(12px * var(--sq)); background: var(--axis); position: relative; cursor: pointer; flex: none; transition: background .15s; margin: 0; }
+.share-sheet .toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; corner-shape: round; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+.share-sheet .toggle:checked { background: var(--good); }
+.share-sheet .toggle:checked::after { transform: translateX(16px); }

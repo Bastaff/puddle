@@ -1,4 +1,13 @@
 (() => {
+  const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search);
+  if (!q.has('embed') || parent === window) return;
+  document.documentElement.classList.add('embed');
+  document.head.append(Object.assign(document.createElement('base'), { target: '_top' }));
+  let last = 0;
+  const send = () => { const m = document.querySelector('main'); if (!m) return; const h = Math.ceil(m.getBoundingClientRect().bottom + scrollY); if (Math.abs(h - last) < 2) return; last = h; parent.postMessage({ puddleEmbed: q.get('embed'), h }, location.origin); };
+  document.addEventListener('DOMContentLoaded', () => { const m = document.querySelector('main'); if (m) new ResizeObserver(send).observe(m); send(); });
+})();
+(() => {
   const bar = document.currentScript?.previousElementSibling;
   if (!bar || !bar.matches('header.bar')) return;
   const page = bar.dataset.page || 'page', dash = ['me', 'team', 'person'].includes(page);
@@ -7,13 +16,13 @@
   const helper = /^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
-  const q = new URLSearchParams(location.search);
+  const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search);
 
   const appMe = (() => { try { const a = q.get('app'); if (a && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(a)) sessionStorage.setItem('puddle-me', a); return sessionStorage.getItem('puddle-me') || sessionStorage.getItem('joule-me'); } catch { return null; } })();
   const site = (to) => (helper ? `/go?to=${encodeURIComponent(to)}` : to);
   const meHref = helper ? '/' : appMe || '/?home=1';
   const teamHere = q.get('team') || (location.pathname.match(/^\/team\/([0-9a-f-]{36})/) || [])[1] || null;
-  const here = page === 'me' ? 'me' : page === 'settings' ? 'settings' : location.pathname === '/sim' ? 'sim'
+  const here = page === 'me' ? 'me' : page === 'settings' ? 'settings'
     : q.get('demo') === '1' ? '' : teamHere ? 'team:' + teamHere
     : !helper && ['/', '/person', '/project', '/work'].includes(location.pathname) ? 'me' : '';
 
@@ -27,8 +36,8 @@
   globalThis.PUDDLE_GEAR = I.gear;
 
   const has = { share: page === 'me', demo: page === 'team', arrange: dash, learn: dash, sound: page === 'team', range: dash };
-  const rangeNow = (() => { try { const r = page === 'team' ? JSON.parse(store.get('cu2') || '{}').range || '7d' : (sessionStorage.getItem('pv-range') || '7d'); return r === 'today' ? '1d' : page !== 'team' && r === '1d' ? '7d' : r; } catch { return '7d'; } })();
-  const ranges = [['1d', '1D', 'Last 24 hours'], ['7d', '7D', 'Last 7 days'], ['30d', '30D', 'Last 30 days'], ['90d', '90D', 'Last 90 days']].filter((r) => page === 'team' || r[0] !== '1d');
+  const rangeNow = (() => { try { const r = page === 'team' ? JSON.parse(store.get('cu2') || '{}').range || '7d' : (sessionStorage.getItem('pv-range') || '7d'); return r === 'today' || r === '1d' ? '7d' : r; } catch { return '7d'; } })();
+  const ranges = [['7d', '7D', 'Last 7 days'], ['30d', '30D', 'Last 30 days'], ['90d', '90D', 'Last 90 days']];
   const CARET = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 4.6 6 7.6l3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const keep = [...bar.children];
   const settingsHref = helper ? site('/settings') : '/settings';
@@ -56,7 +65,7 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
   const needsSite = (a) => (helper ? a.getAttribute('href')?.startsWith('/go') : a.dataset.k !== 'me');
   const lastTeam = { get: () => store.get('puddle-last-team'), set: (v) => store.set('puddle-last-team', v) };
   if (here.startsWith('team:') && teamHere) lastTeam.set(teamHere);
-  const teamHref = (t) => site(t.canView ? `/?team=${t.id}` : `/team/${t.id}/share`);
+  const teamHref = (t) => site(t.slug ? (t.canView ? `/team/${t.slug}` : `/team/${t.slug}/sharing`) : t.canView ? `/?team=${t.id}` : `/team/${t.id}/share`);
   let openPop = null;
   const closePop = (focus) => openPop?.close(focus);
   const place = (btn, panel) => {
@@ -98,7 +107,7 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
       <div class="pm-list">${teams.map((t) => `<a role="menuitem" href="${teamHref(t)}" data-k="team:${esc(t.id)}" data-name="${esc(t.name.toLowerCase())}" class="${here === 'team:' + t.id ? 'on' : ''}"${here === 'team:' + t.id ? ' aria-current="page"' : ''}>${esc(t.name)}</a>`).join('')}</div>
       <div class="pm-sep"></div>
       <a role="menuitem" href="${site('/team/new')}" data-k="start" class="pm-new">Start a team</a>
-      ${d?.sim ? `<a role="menuitem" href="${site('/sim')}" data-k="sim">Simulate</a>` : ''}`;
+`;
     const find = menu.querySelector('.pm-find');
     find?.addEventListener('input', () => { const q = find.value.trim().toLowerCase(); for (const a of menu.querySelectorAll('.pm-list a')) a.hidden = q && !a.dataset.name.includes(q); });
     find?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); menu.querySelector('.pm-list a:not([hidden])')?.click(); } });
@@ -115,7 +124,6 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
     if (teams.length) html += `<button type="button" class="caret" aria-haspopup="menu" aria-expanded="false" aria-label="${teams.length > 1 ? `All ${teams.length} teams` : 'Teams'}" title="${teams.length > 1 ? `All ${teams.length} teams` : 'Teams'} · start a team">${CARET}</button>`;
     else if (d && d.signedOut && d.signIn) html += `<a href="${esc(d.signIn)}" data-k="signin" class="add" title="Sign in to start or join a team">+ Team</a>`;
     else if (d && !d.signedOut) html += link(site('/team/new'), '+ Team', 'start', 'add', 'Start a team');
-    if (d?.sim && !teams.length) html += link(site('/sim'), 'Simulate', 'sim', 'add');
     nav.innerHTML = html;
     const caret = nav.querySelector('.caret'); if (caret) popup(caret, () => teamMenu(teams, d));
     paintOffline();
@@ -173,12 +181,12 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
     const steps = []; let u = new URL(location.href);
     for (let i = 0; i < 4; i++) {
       const b = u.searchParams.get('back'); if (!b || !b.startsWith('/') || b.startsWith('//') || b.startsWith('/\\')) break;
-      const next = new URL(b, location.origin); if (next.pathname === '/') break;
+      const next = new URL(b, location.origin); if (next.pathname === '/' || next.pathname === '/demo' || /^\/team\/[^/]+\/?$/.test(next.pathname)) break;
       steps.unshift({ href: b, label: (u.searchParams.get('bt') || 'Back').slice(0, 40) }); u = next;
     }
     const tid = here.startsWith('team:') ? here.slice(5) : null;
-    const place = q.get('demo') === '1' ? { href: '/?demo=1', label: 'Demo team' }
-      : tid ? { href: site(`/?team=${tid}`), label: (known?.teams || []).find((t) => t.id === tid)?.name || 'Team' } : { href: meHref, label: 'Me' };
+    const place = q.get('demo') === '1' ? { href: q.get('crew') === 'home' ? '/demo' : '/?demo=1', label: 'Demo team' }
+      : tid ? { href: site(((s) => (s ? `/team/${s}` : `/?team=${tid}`))((known?.teams || []).find((t) => t.id === tid)?.slug)), label: (known?.teams || []).find((t) => t.id === tid)?.name || 'Team' } : { href: meHref, label: 'Me' };
     steps.unshift(place);
     const prev = steps[steps.length - 1];
     sub.innerHTML = `<div class="sb-in"><a class="sb-back" href="${esc(prev.href)}" title="Back to ${esc(prev.label)}">${CHEV}<span>Back</span></a>
@@ -205,25 +213,23 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
   if (typeof ResizeObserver === 'function') { let w = 0; new ResizeObserver(([e]) => { const nw = Math.round(e.contentRect.width); if (nw !== w) { w = nw; if (openPop) closePop(); fit(); } }).observe(bar); }
   document.fonts?.ready.then(fit);
 
-  const st = { stream: null, fetched: 'ok', check: null, sync: null, since: Date.now() };
+  const st = { stream: null, fetched: 'ok', check: null, since: Date.now(), trouble: 0 };
+  const GRACE = 30_000;
+  let recheck = 0;
   const statusEl = bar.querySelector('#status');
   const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   function paintStatus() {
     let level = 'ok', text = 'Live', title = 'What you see is current and updates by itself.';
     const local = helper && page !== 'settings';
+    const bad = st.fetched === 'fail' || st.stream === false;
+    if (!bad) st.trouble = 0; else if (!st.trouble) st.trouble = Date.now();
+    clearTimeout(recheck);
     if (offline) {
       level = 'warn'; text = 'No internet';
       title = local ? 'Your own numbers still update live from this Mac. Teams and Settings come back when you’re online.'
         : `Showing what was here at ${hhmm(st.since)}. Puddle keeps counting on your Mac and sends it when you’re back.`;
-    } else if (st.fetched === 'busy') { level = 'warn'; text = 'Busy'; title = `Puddle is busy for a moment: showing what was here at ${hhmm(st.since)}. It catches up by itself.`; }
-    else if (local && (st.sync || st.fetched === 'fail' || st.stream === false)) {
-      if (!st.sync && performance.now() < 3000) setTimeout(paintStatus, 3000 - performance.now());
-      else { level = 'info'; text = 'Updating…'; title = st.sync?.at ? `Showing what was here at ${hhmm(st.sync.at)}. The latest numbers are on the way.` : st.sync ? 'Getting your numbers from this Mac.' : 'Puddle on this Mac is busy for a moment. The numbers update by themselves.'; }
-    }
-    else if (st.fetched === 'fail') { level = 'warn'; text = 'Reconnecting…'; title = `Can’t reach Puddle right now: showing what was here at ${hhmm(st.since)}. It tries again by itself.`; }
-    else if (st.stream === false && performance.now() < 3000) { setTimeout(paintStatus, 3000 - performance.now()); }
-    else if (st.stream === false) { level = 'warn'; text = 'Connecting…'; title = 'The live connection is reopening. The numbers are current as of the last update.'; }
-    else if (st.stream === null) { text = 'Online'; title = 'Connected.'; }
+    } else if (bad && Date.now() - st.trouble >= GRACE) { level = 'warn'; text = 'Reconnecting…'; title = `Can’t reach Puddle right now: showing what was here at ${hhmm(st.since)}. It tries again by itself.`; }
+    else if (bad) recheck = setTimeout(paintStatus, st.trouble + GRACE + 100 - Date.now());
     else if (st.check) ({ level, text, title } = st.check);
     statusEl.className = `pill status ${level}`;
     const was = statusEl.hidden + statusEl.querySelector('span').textContent;
@@ -283,12 +289,49 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
     nav(d) { if (!d) return; if (d.slow) { paintNav(known); return; } if (d.offline) offline = true; else if (navigator.onLine) offline = false; known = d.offline ? (d.teams?.length ? d : known) : d; if (!d.offline) store.set('puddle-nav', JSON.stringify(d)); paintNav(known); paintStatus(); },
     stream(on) { st.stream = on; if (on) st.since = Date.now(); paintStatus(); },
     fetched(how) { st.fetched = how; if (how === 'ok') st.since = Date.now(); paintStatus(); },
-    check(c) { st.check = c; paintStatus(); },
-    sync(v) { st.sync = v; paintStatus(); },
+    check() {},
+    progress(v) {
+      let el = bar.querySelector(':scope > .catchup');
+      if (!v) { el?.remove(); return; }
+      if (!el) { el = Object.assign(document.createElement('div'), { className: 'catchup', role: 'status' }); el.innerHTML = '<i></i><span></span>'; bar.append(el); }
+      const p = Math.max(0, Math.min(100, Math.round(v.p)));
+      el.style.setProperty('--p', `${p}%`);
+      el.querySelector('span').textContent = `${v.text} · ${p}%`;
+    },
     get offline() { return offline; },
     from: (name) => `back=${encodeURIComponent(location.pathname + location.search)}&bt=${encodeURIComponent(String(name || '').slice(0, 40))}`,
     teamName: (id) => (known?.teams || []).find((t) => t.id === id)?.name || null,
     title(t) { title = t ? String(t) : null; trailOn = trailOn || Boolean(title); paintTrail(); },
   };
   paintStatus();
+
+  if (!(helper && page === 'settings')) {
+    const fb = Object.assign(document.createElement('div'), { className: 'fb' });
+    fb.innerHTML = `<button type="button" class="fb-btn" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path opacity=".28" d="M3.5 6A3.5 3.5 0 0 1 7 2.5h10A3.5 3.5 0 0 1 20.5 6v7a3.5 3.5 0 0 1-3.5 3.5h-5.2l-4.4 3.6c-.7.6-1.7.1-1.7-.8v-2.8A3.5 3.5 0 0 1 3.5 13z"/><rect x="7.5" y="7" width="9" height="2.2" rx="1.1"/><rect x="7.5" y="10.6" width="5.5" height="2.2" rx="1.1"/></svg>Feedback</button>
+<form class="fb-card" hidden>
+  <b>Feedback</b>
+  <span class="fb-sub">Puddle is new. Tell us what works, what doesn't and what's missing.</span>
+  <textarea name="m" rows="4" maxlength="2000" required placeholder="Your message"></textarea>
+  ${helper ? '' : '<input type="email" name="e" maxlength="200" autocomplete="email" placeholder="Your email, if you want an answer (optional)" hidden>'}
+  <div class="fb-row"><span class="fb-say" role="status"></span><button class="fb-send">Send</button></div>
+</form>`;
+    document.body.append(fb);
+    const btn = fb.querySelector('.fb-btn'), card = fb.querySelector('.fb-card'), say = fb.querySelector('.fb-say'), send = fb.querySelector('.fb-send');
+    const open = (on) => { card.hidden = !on; btn.setAttribute('aria-expanded', String(on)); if (on) { const e = card.querySelector('[name=e]'); if (e) e.hidden = !known?.signedOut; card.querySelector('textarea').focus(); } };
+    btn.onclick = () => open(card.hidden);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !card.hidden) open(false); });
+    document.addEventListener('pointerdown', (e) => { if (!card.hidden && !fb.contains(e.target)) open(false); });
+    card.onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(card), message = String(f.get('m') || '').trim();
+      if (!message) return;
+      send.disabled = true; say.textContent = 'Sending…';
+      const r = helper
+        ? await fetch('/api/report/send', { method: 'POST', headers: { 'x-claude-usage': '1', 'content-type': 'application/json' }, body: JSON.stringify({ message }) }).then((x) => (x.ok ? x.json() : null)).catch(() => null)
+        : await fetch('/api/feedback', { method: 'POST', headers: { 'x-puddle': '1', 'content-type': 'application/json' }, body: JSON.stringify({ message, email: f.get('e') || '', page: location.pathname, width: innerWidth, height: innerHeight }) }).then(async (x) => ({ status: x.status, ...(await x.json().catch(() => ({}))) })).catch(() => null);
+      send.disabled = false;
+      if (r?.status === 200 || r?.id) { card.reset(); say.textContent = `Thank you! Sent${r.id ? ` as ${r.id}` : ''}.`; setTimeout(() => { open(false); say.textContent = ''; }, 2600); }
+      else say.textContent = r?.status === 429 ? 'You sent a few already. Try again later.' : 'That didn\'t go through. Try again in a moment.';
+    };
+  }
 })();

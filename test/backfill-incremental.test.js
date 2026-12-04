@@ -25,7 +25,7 @@ function transcript(seed = 1) {
 
 async function reader(dir) {
   fs.mkdirSync(path.join(dir, 'projects', 'proj'), { recursive: true });
-  process.env.CLAUDE_CONFIG_DIR = dir; process.env.CODEX_HOME = path.join(dir, 'codex');
+  process.env.CLAUDE_CONFIG_DIR = dir; process.env.CODEX_HOME = path.join(dir, 'codex'); process.env.ANTIGRAVITY_HOME = path.join(dir, 'antigravity');
   const { makeBackfill } = await import('../collector/backfill.js?inc=' + Math.random());
   const store = openDb(path.join(dir, 'u.db'));
   return { store, bf: makeBackfill(store.db, { home: dir, notify() {}, log() {} }), file: path.join(dir, 'projects', 'proj', 's.jsonl') };
@@ -79,5 +79,31 @@ test('a log that was replaced or got shorter is read again from the start; fresh
     assert.ok(!rows(r.store).some((x) => x.prompt_id === 'fresh'), 'not yet');
     assert.ok(st.settlesAt >= now + 59_000 && st.settlesAt <= now + 61_000, 'counted a minute later');
     r.store.close();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a history file rewritten after it was read is counted, once; growing normally is not', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-ledger-'));
+  try {
+    const r = await reader(dir), text = transcript(7), half = text.slice(0, text.lastIndexOf('\n', text.length / 2) + 1);
+    fs.writeFileSync(r.file, half); r.bf.run();
+    fs.appendFileSync(r.file, text.slice(half.length)); fs.utimesSync(r.file, new Date(), new Date(Date.now() + 5000)); r.bf.run();
+    assert.equal(r.bf.status().historyEdited, 0, 'appending is normal');
+    fs.writeFileSync(r.file, text.replace('"input_tokens":3', '"input_tokens":9000')); fs.utimesSync(r.file, new Date(), new Date(Date.now() + 10_000)); r.bf.run(); r.bf.run();
+    assert.equal(r.bf.status().historyEdited, 1, 'an earlier line changed: counted once');
+    fs.writeFileSync(r.file, half); fs.utimesSync(r.file, new Date(), new Date(Date.now() + 20_000)); r.bf.run();
+    assert.equal(r.bf.status().historyEdited, 2, 'cut short: counted');
+    r.store.close?.();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a Claude Code session that hits its usage limit records which window and when it resets', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-limits-'));
+  try {
+    const r = await reader(dir), t = Date.now() - 60_000, reset = Math.floor(Date.now() / 1000) + 3600;
+    const hit = (kind, at) => JSON.stringify({ type: 'assistant', sessionId: 's9', timestamp: new Date(at).toISOString(), isApiErrorMessage: true, apiError: 'usage_limit_reached', error: 'rate_limit',
+      quotaLimits: { status: 'rejected', resetsAt: reset, rateLimitType: kind }, message: { model: '<synthetic>', content: [{ type: 'text', text: 'limit' }] } });
+    fs.writeFileSync(r.file, [hit('five_hour', t - 1000), hit('five_hour', t), hit('seven_day', t)].join('\n') + '\n'); r.bf.run();
+    assert.deepEqual(r.bf.status().limitHits.map((h) => [h.kind, h.ts, h.resets]), [['five_hour', t, reset * 1000], ['seven_day', t, reset * 1000]]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

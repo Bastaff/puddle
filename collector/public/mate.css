@@ -1,8 +1,0 @@
-.pv.mate { max-width: 75.75rem; }
-.mate .pv-head { margin-bottom: var(--gap); }
-.pv.mate[data-wait] > :not(script) { display: none; }
-.mt-wrap { container-type: inline-size; }
-.mt-g { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
-.mt.s { grid-column: span 1; } .mt.m { grid-column: span 2; } .mt.l { grid-column: 1 / -1; }
-@container (max-width: 45rem) { .mt-g { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mt.m, .mt.l { grid-column: 1 / -1; } }
-@container (max-width: 27rem) { .mt.s { grid-column: 1 / -1; } }
