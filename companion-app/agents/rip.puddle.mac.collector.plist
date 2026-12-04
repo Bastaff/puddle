@@ -6,7 +6,8 @@
   <key>BundleProgram</key><string>Contents/MacOS/joule</string>
   <key>ProgramArguments</key><array><string>joule</string><string>--collector</string></array>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>AssociatedBundleIdentifiers</key><array><string>rip.puddle.mac</string></array>
   <key>ThrottleInterval</key><integer>10</integer>
   <key>ProcessType</key><string>Background</string>
 </dict>

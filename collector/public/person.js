@@ -32,7 +32,7 @@ export function liveState(p) {
   return { kind, text: seen ? `Away · last active ${ago(seen)} ago` : 'No activity yet', sub: mac, c: 'var(--axis)' };
 }
 
-const RANGES = { '7d': ['Last 7 days', 7], '30d': ['Last 30 days', 30], '90d': ['Last 90 days', 90] };
+const RANGES = { '1d': ['Today', 1], '7d': ['Last 7 days', 7], '30d': ['Last 30 days', 30], '90d': ['Last 90 days', 90] };
 
 export function mountPerson(el, { api, cards = null, card = null, stream = null, you = false, back = null, links = {}, public: open = false }) {
   let range = '7d', data = null, win = null;
@@ -53,16 +53,18 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
     onShow: (id) => { draw(); if (id === 'code' && cards && lastParams && data?.codeLines === undefined) fetchCard('lines', lastParams); },
     onDone: () => { if (held) { held = false; draw(); } }, onResize: () => requestAnimationFrame(() => draw(true)) });
   const days = () => RANGES[range][1];
+  addEventListener('puddle-day', () => { if (range === '1d') { el.classList.add('switching'); load(); } });
   const first = (p) => String(p.name || (p.email || '').split('@')[0] || 'Someone').split(' ')[0];
   const rate = you && document.body.classList.contains('personal');
-  const ctxOf = (p, r) => ({ data, p, r, win, days: days(), period: RANGES[range][0], links, rate, reload: () => { lastLoad = 0; load(); } });
-  const teamCtx = (p) => { const team = soloTeam(data); return { team, period: RANGES[range][0], win, days: days(), cat: { CATS: Object.keys(CAT), CAT }, colorOf: () => 'var(--s1)', nameOf: () => (you ? 'You' : first(p)), lines: team.codeLines }; };
+  const per = () => (range === '1d' ? PuddleWhen.dayLabel() : RANGES[range][0]);
+  const ctxOf = (p, r) => ({ data, p, r, win, days: days(), period: per(), links, rate, reload: () => { lastLoad = 0; load(); } });
+  const teamCtx = (p) => { const team = soloTeam(data); return { team, period: per(), win, days: days(), cat: { CATS: Object.keys(CAT), CAT }, colorOf: () => 'var(--s1)', nameOf: () => (you ? 'You' : first(p)), lines: team.codeLines }; };
   const TEAM = ['when', 'what', 'prompts', 'tokens', 'code', 'models', 'plugins'];
   const kindOf = (id) => (SOLO[id] ? 'solo' : TEAM.includes(id) ? 'team' : CARDS[id] ? 'me' : null);
   const defOf = (id) => ({ solo: SOLO, team: globalThis.TeamCards || {}, me: CARDS }[kindOf(id)]?.[id]);
   const ctxFor = (id, p, r) => (kindOf(id) === 'team' ? teamCtx(p) : ctxOf(p, r));
   const cardsHTML = (p, r) => {
-    const sig = JSON.stringify([range, win?.from, data.codeLines ? data.codeLines.length : -1, r?.heat ? Math.floor(r.now / 36e5) : 0, Math.floor(Date.now() / 6e4)]);
+    const sig = JSON.stringify([PuddleWhen.key(range), win?.from, data.codeLines ? data.codeLines.length : -1, r?.heat ? Math.floor(r.now / 36e5) : 0, Math.floor(Date.now() / 6e4)]);
     return Layout.PAGES.person.map((c) => c.id).filter((id) => layout.visible(id) && defOf(id)).map((id) => {
       let html;
       try { html = defOf(id).html({ ...ctxFor(id, p, r), size: layout.size(id) || 'm' }); } catch (e) { html = K.none(id, Layout.PAGES.person.find((c) => c.id === id)?.title || '', '', '—', '', layout.size(id) || 'm'); }
@@ -125,10 +127,10 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
   }
   async function loadOnce() {
     const asked = range;
-    const { from, to } = PuddleWhen.window(RANGES[range][1]);
+    const { from, to } = PuddleWhen.span(range);
     win = { from, to };
     const params = { from, to, tz: -new Date().getTimezoneOffset() };
-    const key = `puddle-person:${location.pathname}${location.search}|${range}|${layout.visible('convos') ? '' : 'skip'}`;
+    const key = `puddle-person:${location.pathname}${location.search}|${PuddleWhen.key(range)}|${layout.visible('convos') ? '' : 'skip'}`;
     if (shown !== key) {
       shown = key;
       let hit = false;

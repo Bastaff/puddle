@@ -339,10 +339,15 @@ function moveFirst() {
   $('#app').innerHTML = `<section class="screen center">
     <div class="ring full"><div>${logo(36)}</div></div>
     <h1>Move Puddle to Applications</h1>
-    <p class="hint">Quit Puddle, drag it from Downloads into Applications, then open it from there.</p>
-    <div class="go"><button class="next" id="next" type="button">Quit Puddle</button></div>
+    <p class="hint" id="hint">Puddle keeps counting from Applications, even with this window closed.</p>
+    <div class="go"><button class="next" id="next" type="button">Move to Applications</button></div>
   </section>`;
-  $('#next').onclick = () => native('quit');
+  $('#next').onclick = (e) => { e.target.disabled = true; e.target.textContent = 'Moving…'; native('move_to_applications'); };
+  window.puddleNative = (r) => {
+    if (r.native !== 'move' || r.ok) return;
+    $('#hint').textContent = 'Puddle couldn’t move itself. Drag it into Applications, then open it from there.';
+    const b = $('#next'); b.disabled = false; b.textContent = 'Quit Puddle'; b.onclick = () => native('quit');
+  };
 }
 
 function handOff(sharing = false) {
@@ -433,32 +438,56 @@ async function teamIntro() {
   $('#back').onclick = () => { location.href = meUrl('/'); };
 }
 
+const REMOVE_STEPS = { agents: 'Put back Claude Code and Codex settings', key: 'Sign this Mac out', background: 'Turn off background counting',
+  helper: 'Stop Puddle’s helper', login: 'Stop opening at login', history: 'Delete the history on this Mac' };
+
 function removeScreen() {
   $('#steps').hidden = true;
+  const forget = { history: false };
   $('#app').innerHTML = `<section class="screen center">
     <div class="ring full"><div>${logo(36)}</div></div>
     <h1>Remove Puddle from this Mac?</h1>
-    <p class="hint">Claude Code's and Codex's settings go back to how they were before Puddle, this Mac is signed out, and Puddle stops opening at login.</p>
-    <p class="hint small">Your history on this Mac stays in its folder until you delete it. Your teams keep what was already shared.</p>
-    <p class="hint" id="err" style="color:var(--s2)"></p>
+    <p class="hint">Claude Code and Codex go back to how they were, this Mac signs out, and Puddle moves to the Bin.</p>
+    <p class="hint small">Your teams keep what was already shared.</p>
+    <div class="list keep-or-forget" id="forget">${pick({ key: 'history', on: false, ico: '', title: 'Also delete my history on this Mac' })}</div>
     <div class="go"><button class="next" id="next" type="button">Remove Puddle</button></div>
     <button class="linkish" id="cancel" type="button">Cancel</button>
   </section>`;
+  $('#forget').onclick = (e) => toggle(e, forget);
   $('#cancel').onclick = () => native('close_main');
-  $('#next').onclick = async (e) => {
-    e.target.disabled = true; e.target.textContent = 'Removing…';
-    const r = await fetch('/api/remove', { method: 'POST', headers: { 'x-puddle': '1' } }).catch(() => null);
-    const d = r?.ok ? await r.json().catch(() => ({})) : null;
-    if (!d) { $('#err').textContent = 'Something went wrong. Try again.'; e.target.disabled = false; e.target.textContent = 'Remove Puddle'; return; }
+  const failed = (steps, retry, anyway) => {
     $('#app').innerHTML = `<section class="screen center">
-      <div class="ring full"><div><span class="big-check" aria-hidden="true"></span></div></div>
-      <h1>Puddle is off</h1>
-      <p class="hint">Restart Claude Code and Codex so they stop reporting. To finish, drag <b>Puddle</b> from Applications to the Bin.</p>
-      <p class="hint small">Your history on this Mac is in <code>${esc(d.dir || '~/.puddle')}</code>. Delete that folder to remove it too.</p>
-      <div class="go"><button class="next" id="quit" type="button">Quit Puddle</button></div>
+      <div class="ring full"><div>${logo(36)}</div></div>
+      <h1>Puddle isn’t fully removed</h1>
+      <ul class="hint failed-steps">${Object.entries(steps).filter(([, ok]) => !ok).map(([k]) => `<li>${esc(REMOVE_STEPS[k] || k)} didn’t finish</li>`).join('')}</ul>
+      <div class="go"><button class="next" id="again" type="button">Try again</button></div>
+      ${anyway ? '<button class="linkish" id="anyway" type="button">Remove anyway</button>' : ''}
     </section>`;
-    $('#quit').onclick = () => native('uninstall');
+    $('#again').onclick = retry;
+    if (anyway) $('#anyway').onclick = anyway;
   };
+  const finish = () => {
+    window.puddleNative = (r) => {
+      if (r.native !== 'uninstall') return;
+      if (!r.ok) return failed(r.steps || {}, finish);
+      $('#app').innerHTML = `<section class="screen center">
+        <div class="ring full"><div><span class="big-check" aria-hidden="true"></span></div></div>
+        <h1>Puddle is removed</h1>
+        <p class="hint">${forget.history ? 'Its history on this Mac is deleted too.' : 'Your history on this Mac stays, in case you come back.'}</p>
+      </section>`;
+      setTimeout(() => native('uninstall_finish'), 2400);
+    };
+    native(`uninstall${forget.history ? '?history=1' : ''}`);
+  };
+  const start = async () => {
+    const b = $('#next'); if (b) { b.disabled = true; b.textContent = 'Removing…'; }
+    const r = await fetch('/api/remove', { method: 'POST', headers: { 'x-puddle': '1' } }).catch(() => null);
+    const d = r?.ok ? await r.json().catch(() => null) : null;
+    if (!d) return failed({ agents: false }, start);
+    if (!d.ok) return failed(d.steps, start, d.steps.agents ? finish : null);
+    finish();
+  };
+  $('#next').onclick = start;
 }
 
 async function resetOnboarding() {
@@ -470,11 +499,12 @@ $('#restart').onclick = resetOnboarding;
 
 if (params.has('join')) { const code = params.get('join'); history.replaceState(null, '', '/?app'); load().then(() => joinTeam(code, (m) => { location.href = `http://127.0.0.1:${Number(location.port) + 1}/mac?err=${encodeURIComponent(m)}`; })); }
 else if (params.has('pair')) pairing();
+else if (params.has('move')) { history.replaceState(null, '', '/?app'); moveFirst(); }
 else if (params.has('remove')) { history.replaceState(null, '', MODE === 'app' ? '/?app' : '/'); removeScreen(); }
 else if (params.has('reset')) { history.replaceState(null, '', MODE === 'app' ? '/?app' : '/'); resetOnboarding(); }
 else if (params.has('settings')) { history.replaceState(null, '', '/?app'); load().then(settingsScreen); }
 else if (params.has('team')) { history.replaceState(null, '', '/?app'); teamIntro(); }
 else if (MODE === 'app') Promise.all([fetch('/api/status').then((r) => r.json()).catch(() => ({})), fetch('/api/choices').then((r) => r.json()).catch(() => ({}))])
   .then(([st, saved]) => { if (!st.connected && !st.service) state.solo = true;
-    return st.translocated ? moveFirst() : st.connected || state.solo || saved.solo ? go('scan') : connectFirst(); });
+    return st.translocated || st.place === 'temporary' ? moveFirst() : st.connected || state.solo || saved.solo ? go('scan') : connectFirst(); });
 else go('scan');

@@ -100,3 +100,48 @@ public func puddle_agent(_ op: UnsafePointer<CChar>, _ plist: UnsafePointer<CCha
     if let e = problem { r["error"] = e }
     return out(r)
 }
+
+@_cdecl("puddle_login")
+public func puddle_login(_ op: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar> {
+    guard #available(macOS 13.0, *) else { return out(["status": "unsupported"]) }
+    let svc = SMAppService.mainApp
+    var problem: String? = nil
+    switch String(cString: op) {
+    case "register": if svc.status != .enabled { do { try svc.register() } catch { problem = "\(error)" } }
+    case "unregister": if svc.status != .notRegistered { do { try svc.unregister() } catch { problem = "\(error)" } }
+    default: break
+    }
+    let s: String
+    switch svc.status { case .enabled: s = "enabled"; case .requiresApproval: s = "approval"; case .notRegistered: s = "off"; case .notFound: s = "missing"; @unknown default: s = "unknown" }
+    var r: [String: Any] = ["status": s]
+    if let e = problem { r["error"] = e }
+    return out(r)
+}
+
+@_cdecl("puddle_forget")
+public func puddle_forget(_ g: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar> {
+    let s = SecItemDelete(query(String(cString: g)) as CFDictionary)
+    return out(s == errSecSuccess || s == errSecItemNotFound ? ["ok": true] : ["ok": false, "error": "\(s)"])
+}
+
+@_cdecl("puddle_trash")
+public func puddle_trash(_ p: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar> {
+    let url = URL(fileURLWithPath: String(cString: p))
+    guard FileManager.default.fileExists(atPath: url.path) else { return out(["ok": true]) }
+    do { var to: NSURL?; try FileManager.default.trashItem(at: url, resultingItemURL: &to); return out(["ok": true, "to": to?.path ?? ""]) }
+    catch { return out(["ok": false, "error": "\(error)"]) }
+}
+
+@_cdecl("puddle_original")
+public func puddle_original(_ p: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar> {
+    let path = String(cString: p)
+    typealias IsT = @convention(c) (CFURL, UnsafeMutablePointer<DarwinBoolean>, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> DarwinBoolean
+    typealias Orig = @convention(c) (CFURL, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFURL>?
+    guard let h = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY),
+          let a = dlsym(h, "SecTranslocateIsTranslocatedURL"), let b = dlsym(h, "SecTranslocateCreateOriginalPathForURL") else { return out(["path": path]) }
+    let url = URL(fileURLWithPath: path) as CFURL
+    var moved: DarwinBoolean = false
+    guard unsafeBitCast(a, to: IsT.self)(url, &moved, nil).boolValue, moved.boolValue,
+          let o = unsafeBitCast(b, to: Orig.self)(url, nil)?.takeRetainedValue() else { return out(["path": path]) }
+    return out(["path": (o as URL).path, "translocated": true])
+}

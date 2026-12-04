@@ -22,7 +22,8 @@ import { startMirror } from './mirror.js';
 import { makePlan } from './plan.js';
 import { themeRoute } from './theme.js';
 import { planLabel } from '../collector/agents.js';
-import { makeKeeper } from './connections.js';
+import { makeKeeper, agentConnections } from './connections.js';
+import { bundleOf, realBundle, placeKind } from './place.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
@@ -180,11 +181,12 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
   };
   const syncTimer = listen ? setInterval(onTick, 120_000) : null;
   if (listen) timers.push(setTimeout(sync, 3_000));
-  if (listen) timers.push(setTimeout(() => cloud.refreshStatusLine().catch(() => errors.note('statusline')), 5_000));
+  const settled = listen && !['temporary', 'trash', 'gone'].includes(placeKind(bundleOf()));
+  if (settled) timers.push(setTimeout(() => cloud.refreshStatusLine().catch(() => errors.note('statusline')), 5_000));
   const keepAgents = () => (closed ? null : keeper.keep().catch((e) => { errors.note('connect'); log(`agents: ${e.message}`); }));
-  if (listen) { timers.push(setTimeout(keepAgents, 8_000)); const t = setInterval(keepAgents, 600_000); t.unref?.(); timers.push(t); }
+  if (settled) { timers.push(setTimeout(keepAgents, 8_000)); const t = setInterval(keepAgents, 600_000); t.unref?.(); timers.push(t); }
   const updater = makeUpdater({ serviceUrl: () => serviceUrl(env), log, dir });
-  if (listen) timers.push(setTimeout(updater.check, 10_000), setInterval(updater.check, 15 * 60_000));
+  if (settled) timers.push(setTimeout(updater.check, 10_000), setInterval(updater.check, 15 * 60_000));
   const orgMaps = new WeakMap();
   const orgOf = (sid) => {
     const sc = getScan();
@@ -243,11 +245,22 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
         fs.rmSync(choicesFile, { force: true });
         return json(res, 200, { ok: true });
       }
-      if (url.pathname === '/api/remove' && req.method === 'POST') {
+      if ((url.pathname === '/api/remove' || url.pathname === '/api/detach') && req.method === 'POST') {
         if (!fromPuddle(req)) return json(res, 403, { error: 'forbidden' });
-        await cloud.signOut();
+        const full = url.pathname === '/api/remove';
+        const out = await cloud.signOut(full ? {} : { forget: false, revoke: false });
         fs.rmSync(choicesFile, { force: true });
-        return json(res, 200, { ok: true, dir });
+        const left = Object.entries(env.PUDDLE_DEV ? {} : agentConnections({ home, env, token: null, url: null })).filter(([, s]) => s === 'stale' || s === 'connected').map(([a]) => a);
+        const steps = { agents: out.agents && !left.length, key: full ? out.revoked : true };
+        if (!steps.agents) log(`remove: agent settings still point at Puddle (${left.join(', ') || out.text})`);
+        return json(res, 200, { ok: steps.agents && steps.key, steps, dir });
+      }
+      if (url.pathname === '/api/quit' && req.method === 'POST') {
+        if (!fromPuddle(req)) return json(res, 403, { error: 'forbidden' });
+        closed = true;
+        json(res, 200, { pid: process.pid });
+        setTimeout(() => process.exit(0), 100);
+        return;
       }
       if (url.pathname === '/api/share-next' && req.method === 'POST') {
         if (!fromPuddle(req)) return json(res, 403, { error: 'forbidden' });
@@ -308,7 +321,8 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
       if (url.pathname === '/api/status') {
         const c = readChoices() || {};
         return json(res, 200, { connected: cloud.connected(), email: cloud.email(), service: serviceUrl(), needsSetup: !cloud.connected() && !c.solo,
-          translocated: process.execPath.includes('/AppTranslocation/'), built: currentBuilt(), version: currentVersion(), collector: process.env.PUDDLE_COLLECTOR === '1' });
+          translocated: process.execPath.includes('/AppTranslocation/'), built: currentBuilt(), version: currentVersion(), collector: process.env.PUDDLE_COLLECTOR === '1',
+          app: bundleOf() ? realBundle(bundleOf()) : null, place: placeKind(bundleOf()), pid: process.pid });
       }
       if (url.pathname === '/api/site-nav') { const r = await cloud.nav().catch(() => null); return json(res, 200, r?.status === 200 ? r.data : { teams: [] }); }
       if (url.pathname === '/api/invite/decline' && req.method === 'POST') {

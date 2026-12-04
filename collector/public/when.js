@@ -13,5 +13,17 @@
     },
     midnight,
     addDays,
+    dayOff() { try { return Math.max(-365, Math.min(0, Math.round(Number(sessionStorage.getItem('pv-day')) || 0))); } catch { return 0; } },
+    setDay(off) { try { sessionStorage.setItem('pv-day', String(Math.max(-365, Math.min(0, off)))); } catch {} dispatchEvent(new Event('puddle-day')); },
+    span(r, now = Date.now()) {
+      if (r !== '1d') return PuddleWhen.window({ '7d': 7, '30d': 30, '90d': 90 }[r] || 7, now);
+      const from = addDays(midnight(now), PuddleWhen.dayOff());
+      return { from, to: addDays(from, 1), step: HOUR };
+    },
+    key: (r) => (r === '1d' ? `1d${PuddleWhen.dayOff()}` : r),
+    dayLabel() {
+      const off = PuddleWhen.dayOff();
+      return off === 0 ? 'Today' : off === -1 ? 'Yesterday' : new Date(addDays(midnight(Date.now()), off)).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+    },
   };
 })();

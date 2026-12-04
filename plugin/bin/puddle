@@ -100,9 +100,10 @@ claude_on() {
   statusline_on
   say "  Claude Code: connected (restart it to start sharing)."
 }
+claude_forget() { rm -f "$PUDDLE_DIR/claude-settings.backup" "$PUDDLE_DIR/statusline-prev.json" "$PUDDLE_DIR/statusline-prev.sh" "$PUDDLE_DIR/statusline.sh"; }
 claude_off() {
-  [ -f "$CLAUDE_SETTINGS" ] || return 0
-  grep -qE '"(PUDDLE|JOULE)"|/\.(puddle|joule)(-dev)?/statusline' "$CLAUDE_SETTINGS" || return 0
+  [ -f "$CLAUDE_SETTINGS" ] || { claude_forget; return 0; }
+  grep -qE '"(PUDDLE|JOULE)"|/\.(puddle|joule)(-dev)?/statusline' "$CLAUDE_SETTINGS" || { claude_forget; return 0; }
   statusline_off
   merge off "$CLAUDE_SETTINGS" "$PUDDLE_DIR/claude-settings.backup" "$KEYS" >/dev/null && say "  Claude Code: disconnected."
 }
@@ -136,7 +137,7 @@ codex_strip() {
 codex_on() {
   t="$1"
   mkdir -p "$CODEX_HOME"
-  [ -f "$CODEX_CONFIG" ] || : > "$CODEX_CONFIG"
+  [ -f "$CODEX_CONFIG" ] || { : > "$CODEX_CONFIG"; : > "$PUDDLE_DIR/codex-config.created"; }
   if grep -qF "$BEGIN" "$CODEX_CONFIG" || grep -qF "$OLD_BEGIN" "$CODEX_CONFIG"; then
     codex_strip
   else
@@ -156,8 +157,8 @@ codex_on() {
   say "  Codex: connected (restart Codex to start sharing)."
 }
 codex_off() {
-  [ -f "$CODEX_CONFIG" ] || return 0
-  grep -qF "$BEGIN" "$CODEX_CONFIG" || grep -qF "$OLD_BEGIN" "$CODEX_CONFIG" || return 0
+  [ -f "$CODEX_CONFIG" ] || { rm -f "$PUDDLE_DIR/codex-config.backup" "$PUDDLE_DIR/codex-config.created"; return 0; }
+  grep -qF "$BEGIN" "$CODEX_CONFIG" || grep -qF "$OLD_BEGIN" "$CODEX_CONFIG" || { rm -f "$PUDDLE_DIR/codex-config.backup" "$PUDDLE_DIR/codex-config.created"; return 0; }
   codex_strip
   if [ -f "$PUDDLE_DIR/codex-config.backup" ]; then
     if cmp -s "$CODEX_CONFIG" "$PUDDLE_DIR/codex-config.backup" || [ "$(cat "$CODEX_CONFIG")" = "$(cat "$PUDDLE_DIR/codex-config.backup")" ]; then
@@ -165,6 +166,7 @@ codex_off() {
     fi
     rm -f "$PUDDLE_DIR/codex-config.backup"
   fi
+  if [ -f "$PUDDLE_DIR/codex-config.created" ]; then [ -s "$CODEX_CONFIG" ] || rm -f "$CODEX_CONFIG"; rm -f "$PUDDLE_DIR/codex-config.created"; fi
   say "  Codex: disconnected."
 }
 

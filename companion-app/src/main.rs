@@ -152,8 +152,11 @@ fn watch_theme(app: &AppHandle) {
 
 mod seal { include!(concat!(env!("OUT_DIR"), "/seal.rs")); }
 mod sign;
+mod place;
 
 const AGENT: &str = if DEV { "rip.puddle.mac.dev.collector" } else { "rip.puddle.mac.collector" };
+const BUNDLE_ID: &str = if DEV { "rip.puddle.mac.dev" } else { "rip.puddle.mac" };
+const AGENT_PLIST: u32 = 2;
 static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 extern "C" fn on_term(_: libc::c_int) { STOP.store(true, std::sync::atomic::Ordering::SeqCst); }
 fn stopping() -> bool { STOP.load(std::sync::atomic::Ordering::SeqCst) }
@@ -172,6 +175,84 @@ fn kickstart(restart: bool) {
     let _ = c.arg(target).status();
 }
 
+fn status() -> Option<serde_json::Value> {
+    local("GET", "/api/status").and_then(|b| serde_json::from_str(&b).ok())
+}
+
+fn same_app(st: &serde_json::Value, here: &Option<std::path::PathBuf>) -> bool {
+    here.as_ref().is_some_and(|h| st["app"].as_str().is_some_and(|a| std::path::Path::new(a) == h.as_path()))
+}
+
+fn usable(st: &serde_json::Value, here: &Option<std::path::PathBuf>) -> bool {
+    same_app(st, here) || st["app"].as_str().map(std::path::Path::new).is_some_and(|a| place::kind(a) == place::Kind::Permanent && place::is_ours(a, BUNDLE_ID))
+}
+
+fn become_collector(bundle: &std::path::Path) -> ! {
+    use std::os::unix::process::CommandExt;
+    eprintln!("puddle collector: running the installed copy instead");
+    let e = std::process::Command::new(bundle.join("Contents/MacOS/joule")).arg0("joule").arg("--collector").exec();
+    eprintln!("puddle collector: couldn't switch to the installed copy: {e}");
+    std::process::exit(1);
+}
+
+fn installed_copy(start: &std::path::Path) -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    place::replacement(start, place::live_bundle().as_deref(), &home, BUNDLE_ID).filter(|r| place::kind(r) == place::Kind::Permanent)
+}
+
+fn port_pid() -> Option<i32> {
+    let port = API.rsplit(':').next()?;
+    let o = std::process::Command::new("/usr/sbin/lsof").args(["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).output().ok()?;
+    String::from_utf8_lossy(&o.stdout).lines().next()?.trim().parse().ok()
+}
+
+fn stop_helper() -> bool {
+    if local("GET", "/api/choices").is_none() { return true; }
+    local("POST", "/api/quit");
+    for i in 0..40 {
+        std::thread::sleep(Duration::from_millis(150));
+        if local("GET", "/api/choices").is_none() { return true; }
+        if i == 13 {
+            if let Some(pid) = port_pid().filter(|p| place::is_helper(*p)) { eprintln!("puddle: stopping an old helper"); unsafe { libc::kill(pid, libc::SIGTERM); } }
+        }
+    }
+    false
+}
+
+fn agents_off(bundle: &std::path::Path) -> bool {
+    let script = bundle.join("Contents/Resources/app/plugin/bin/puddle");
+    if DEV || !script.exists() { return true; }
+    let mut c = std::process::Command::new("/bin/sh");
+    c.env_clear();
+    for k in PASS_ENV { if let Some(v) = std::env::var_os(k) { c.env(k, v); } }
+    c.env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bundle.join("Contents/MacOS").display()));
+    if let Some(d) = data_dir() { c.env("PUDDLE_DIR", d); }
+    c.arg(&script).arg("off").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+#[derive(PartialEq)]
+enum Moved { Stay, Replaced, Trashed, Elsewhere(std::path::PathBuf), Lost }
+
+fn where_now(start: &Option<std::path::PathBuf>) -> Moved {
+    let Some(start) = start else { return Moved::Stay };
+    let live = place::live_bundle();
+    let kind = live.as_deref().map_or(place::Kind::Gone, place::kind);
+    if live.as_ref() == Some(start) && kind == place::Kind::Permanent { return Moved::Stay; }
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    if place::replacement(start, live.as_deref(), &home, BUNDLE_ID).is_some() { return Moved::Replaced; }
+    match (kind, live) {
+        (place::Kind::Trash, _) => Moved::Trashed,
+        (place::Kind::Permanent, Some(l)) => Moved::Elsewhere(l),
+        _ => Moved::Lost,
+    }
+}
+
+fn detach(bundle: &std::path::Path) {
+    eprintln!("puddle: moved to the Bin; disconnecting");
+    agents_off(bundle);
+    local("POST", "/api/detach");
+}
+
 fn built_of(res: &std::path::Path) -> u64 {
     std::fs::read_to_string(res.join("companion").join("BUILT")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
 }
@@ -182,16 +263,43 @@ fn collector_main() -> ! {
         libc::signal(libc::SIGINT, on_term as extern "C" fn(libc::c_int) as libc::sighandler_t);
     }
     move_data_dir();
+    let start = place::live_bundle();
+    if start.as_deref().map_or(place::Kind::Gone, place::kind) != place::Kind::Permanent {
+        if let Some(r) = start.as_deref().and_then(installed_copy) { become_collector(&r); }
+        eprintln!("puddle collector: this copy isn't installed; turning background counting off");
+        agent("unregister");
+        std::process::exit(0);
+    }
     let mut backoff = 2u64;
+    let mut checked = std::time::Instant::now();
+    let mut seen = None;
     loop {
         if stopping() { std::process::exit(0); }
         let started = std::time::Instant::now();
-        let mut child = if local("GET", "/api/choices").is_some() { None } else { spawn_helper(true) };
+        let mut child = match status() {
+            Some(st) if same_app(&st, &start) || !st["collector"].as_bool().unwrap_or(false) => None,
+            Some(_) => { eprintln!("puddle collector: a helper from another copy is running; replacing it"); stop_helper(); spawn_helper(true) }
+            None => spawn_helper(true),
+        };
         loop {
             std::thread::sleep(Duration::from_millis(250));
             if stopping() {
                 if let Some(c) = child.as_mut() { local("POST", "/api/bye"); let _ = c.kill(); let _ = c.wait(); }
                 std::process::exit(0);
+            }
+            if checked.elapsed() >= Duration::from_secs(30) {
+                checked = std::time::Instant::now();
+                let moved = where_now(&start);
+                let sure = moved != Moved::Stay && seen == Some(std::mem::discriminant(&moved));
+                seen = (moved != Moved::Stay).then(|| std::mem::discriminant(&moved));
+                if sure {
+                    if let (Moved::Trashed, Some(b)) = (&moved, place::live_bundle()) { detach(&b); }
+                    if let Some(c) = child.as_mut() { local("POST", "/api/bye"); let _ = c.kill(); let _ = c.wait(); }
+                    if moved == Moved::Trashed { agent("unregister"); std::process::exit(0); }
+                    if let Some(r) = start.as_deref().and_then(installed_copy) { become_collector(&r); }
+                    eprintln!("puddle collector: this copy of Puddle moved; starting again from where it is now");
+                    std::process::exit(1);
+                }
             }
             match child.as_mut() {
                 Some(c) => if let Ok(Some(_)) = c.try_wait() { break; },
@@ -260,12 +368,14 @@ fn ensure_services(_app: &AppHandle) -> Option<std::process::Child> {
 }
 
 fn bundle_res() -> Option<std::path::PathBuf> {
-    std::env::current_exe().ok().and_then(|e| e.parent()?.parent().map(|c| c.join("Resources").join("app")))
+    place::live_bundle().map(|b| b.join("Contents/Resources/app"))
+        .or_else(|| std::env::current_exe().ok().and_then(|e| e.parent()?.parent().map(|c| c.join("Resources").join("app"))))
 }
 
 fn spawn_helper(collector: bool) -> Option<std::process::Child> {
     let res = bundle_res();
-    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf()));
+    let exe_dir = place::live_bundle().map(|b| b.join("Contents/MacOS"))
+        .or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())));
     if let (Some(res), Some(exe_dir)) = (res, exe_dir) {
         let server = res.join("companion").join("server.js");
         let node = exe_dir.join("node");
@@ -366,6 +476,18 @@ fn on_action(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'static {
         if !action.starts_with("tray_") { eprintln!("puddle: action {action}"); }
         let app = app.clone();
         let action = action.to_string();
+        let history = url.query_pairs().any(|(k, v)| k == "history" && v == "1");
+        if action == "uninstall" || action == "move_to_applications" {
+            std::thread::spawn(move || {
+                let r = if action == "uninstall" { uninstall(&app, history) } else { move_to_applications(&app) };
+                eprintln!("puddle: {action}: {r}");
+                let h = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if let Some(w) = h.get_webview_window("main") { let _ = w.eval(&format!("window.puddleNative && window.puddleNative({r})")); }
+                });
+            });
+            return false;
+        }
         let _ = app.clone().run_on_main_thread(move || match action.as_str() {
             "onboarding_done" => onboarding_done(app),
             "open_settings" => open_settings(app),
@@ -378,7 +500,13 @@ fn on_action(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'static {
             t if t.starts_with("theme_") => set_theme(&t[6..]),
             "splash_done" => paint_bg(&app),
             "quit" => app.exit(0),
-            "uninstall" => { agent("unregister"); set_open_at_login(&app, false); app.exit(0) }
+            "uninstall_finish" => {
+                if let Some(b) = place::live_bundle().filter(|b| place::kind(b) == place::Kind::Permanent) {
+                    let v = sign::trash(&b.to_string_lossy());
+                    if let Some(e) = v["error"].as_str() { eprintln!("puddle: couldn't move Puddle to the Bin: {e}"); }
+                }
+                app.exit(0)
+            }
             "close_main" => if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); },
             "hide_popover" => if let Some(w) = app.get_webview_window("popover") { let _ = w.hide(); },
             t if t.starts_with("popover_h_") => if let (Some(w), Ok(h)) = (app.get_webview_window("popover"), t[10..].parse::<f64>()) {
@@ -602,22 +730,169 @@ fn update_title(app: &AppHandle) {
 
 struct LoginItem(CheckMenuItem<tauri::Wry>);
 
-fn moved_login_item(app: &AppHandle) {
-    let name = app.package_info().name.clone();
-    if DEV || name == "Joule" { return; }
-    let Some(home) = std::env::var_os("HOME") else { return };
-    let old = std::path::Path::new(&home).join("Library/LaunchAgents/Joule.plist");
-    if old.exists() && std::fs::remove_file(&old).is_ok() { set_open_at_login(app, true); }
+const OLD_LOGIN: [&str; 2] = ["Puddle", "Joule"];
+
+fn launch_agents() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join("Library/LaunchAgents"))
 }
 
-fn set_open_at_login(app: &AppHandle, on: bool) {
-    use tauri_plugin_autostart::ManagerExt;
-    if DEV { return; }
-    let on = on && !std::env::current_exe().map(|p| p.to_string_lossy().contains("/AppTranslocation/")).unwrap_or(false);
-    let r = if on { app.autolaunch().enable() } else { app.autolaunch().disable() };
-    if let Err(e) = r { eprintln!("puddle: open at login: {e}"); }
-    let now = app.autolaunch().is_enabled().unwrap_or(false);
+fn fallback_login() -> Option<std::path::PathBuf> { launch_agents().map(|d| d.join(format!("{BUNDLE_ID}.login.plist"))) }
+
+fn old_login_items() -> bool {
+    if DEV { return false; }
+    let uid = unsafe { libc::getuid() };
+    let me = unsafe { libc::getpid() };
+    let mut was_on = false;
+    for label in OLD_LOGIN {
+        if let Some(f) = launch_agents().map(|d| d.join(format!("{label}.plist"))).filter(|f| f.exists()) {
+            was_on = true;
+            if let Err(e) = std::fs::remove_file(&f) { eprintln!("puddle: couldn't remove the old login item {label}: {e}"); }
+        }
+        let Ok(o) = std::process::Command::new("/bin/launchctl").arg("print").arg(format!("gui/{uid}/{label}")).output() else { continue };
+        if !o.status.success() { continue; }
+        was_on = true;
+        let pid = String::from_utf8_lossy(&o.stdout).lines().find_map(|l| l.trim().strip_prefix("pid = ").and_then(|p| p.trim().parse::<i32>().ok()));
+        if pid == Some(me) { continue; }
+        let _ = std::process::Command::new("/bin/launchctl").arg("bootout").arg(format!("gui/{uid}/{label}")).status();
+    }
+    was_on
+}
+
+fn login_now() -> bool {
+    if DEV { return false; }
+    match sign::login("status")["status"].as_str() {
+        Some("enabled") => true,
+        Some("unsupported") => fallback_login().is_some_and(|f| f.exists()),
+        _ => false,
+    }
+}
+
+fn set_open_at_login(app: &AppHandle, on: bool) -> bool {
+    if DEV { return !on; }
+    let on = on && place::live_bundle().is_some_and(|b| place::kind(&b) == place::Kind::Permanent);
+    let v = sign::login(if on { "register" } else { "unregister" });
+    if let Some(e) = v["error"].as_str() { eprintln!("puddle: open at login: {e}"); }
+    if v["status"].as_str() == Some("unsupported") {
+        if let Some(f) = fallback_login() {
+            if on {
+                let plist = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>{BUNDLE_ID}.login</string><key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-b</string><string>{BUNDLE_ID}</string></array><key>RunAtLoad</key><true/></dict></plist>\n");
+                let _ = f.parent().map(std::fs::create_dir_all);
+                if let Err(e) = std::fs::write(&f, plist) { eprintln!("puddle: open at login: {e}"); }
+            } else { let _ = std::fs::remove_file(&f); }
+        }
+    }
+    let now = login_now();
     if let Some(item) = app.try_state::<LoginItem>() { let _ = item.0.set_checked(now); }
+    now == on
+}
+
+fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&AppHandle) -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let h = app.clone();
+    app.run_on_main_thread(move || { let _ = tx.send(f(&h)); }).ok()?;
+    rx.recv_timeout(Duration::from_secs(10)).ok()
+}
+
+fn relaunch(bundle: &std::path::Path) {
+    let _ = std::process::Command::new("/bin/sh").arg("-c")
+        .arg(format!("sleep 1; /usr/bin/open -n \"{}\"", bundle.display().to_string().replace('"', "\\\""))).spawn();
+}
+
+fn forget_everything() -> bool {
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return false };
+    let mut ok = true;
+    let mut dirs: Vec<std::path::PathBuf> = data_dir().into_iter().collect();
+    if std::env::var_os("PUDDLE_DIR").is_none() && std::env::var_os("JOULE_DIR").is_none() { dirs.push(home.join(DATA.0)); dirs.push(home.join(DATA.1)); }
+    for d in dirs {
+        match std::fs::symlink_metadata(&d) {
+            Ok(m) if m.file_type().is_symlink() => ok &= std::fs::remove_file(&d).is_ok(),
+            Ok(_) => ok &= std::fs::remove_dir_all(&d).is_ok(),
+            Err(_) => {}
+        }
+    }
+    let lib = home.join("Library");
+    for p in [lib.join("Caches").join(BUNDLE_ID), lib.join("WebKit").join(BUNDLE_ID), lib.join("HTTPStorages").join(BUNDLE_ID),
+        lib.join("HTTPStorages").join(format!("{BUNDLE_ID}.binarycookies")), lib.join("Application Support").join(BUNDLE_ID),
+        lib.join("Saved Application State").join(format!("{BUNDLE_ID}.savedState"))] {
+        if p.is_dir() { let _ = std::fs::remove_dir_all(&p); } else if p.exists() { let _ = std::fs::remove_file(&p); }
+    }
+    let _ = std::process::Command::new("/usr/bin/defaults").args(["delete", BUNDLE_ID]).stderr(std::process::Stdio::null()).status();
+    let k = sign::forget(GROUP);
+    if let Some(e) = k["error"].as_str() { eprintln!("puddle: couldn't delete this Mac's key: {e}"); }
+    ok && k["ok"].as_bool().unwrap_or(false)
+}
+
+fn uninstall(app: &AppHandle, history: bool) -> serde_json::Value {
+    STOP.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut steps = serde_json::Map::new();
+    let bg = agent("unregister");
+    steps.insert("background".into(), matches!(bg.as_str(), "off" | "missing" | "unsupported").into());
+    let child = app.try_state::<Companion>().and_then(|s| s.0.lock().ok().and_then(|mut g| g.take()));
+    if let Some(mut c) = child { local("POST", "/api/bye"); let _ = c.kill(); let _ = c.wait(); }
+    steps.insert("helper".into(), stop_helper().into());
+    old_login_items();
+    steps.insert("login".into(), on_main(app, |a| set_open_at_login(a, false)).unwrap_or(false).into());
+    if history { steps.insert("history".into(), forget_everything().into()); }
+    let ok = steps.values().all(|v| v.as_bool() == Some(true));
+    if !ok { eprintln!("puddle: remove: {}", serde_json::Value::Object(steps.clone())); }
+    serde_json::json!({ "native": "uninstall", "ok": ok, "steps": steps })
+}
+
+fn move_to_applications(app: &AppHandle) -> serde_json::Value {
+    let fail = |why: String| { eprintln!("puddle: move to Applications: {why}"); serde_json::json!({ "native": "move", "ok": false }) };
+    let Some(here) = place::live_bundle() else { return fail("no bundle".into()) };
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return fail("no home".into()) };
+    let Some(name) = here.file_name().map(|n| n.to_os_string()) else { return fail("no name".into()) };
+    let original = std::path::PathBuf::from(sign::original(&here.to_string_lossy()));
+    let dir = [std::path::PathBuf::from("/Applications"), home.join("Applications")].into_iter().find(|d| {
+        if !d.exists() && d.starts_with(&home) { let _ = std::fs::create_dir_all(d); }
+        d.is_dir() && place::writable(d)
+    });
+    let Some(dir) = dir else { return fail("no writable Applications folder".into()) };
+    let dest = dir.join(&name);
+    if dest != original && dest != here {
+        let tmp = dir.join(format!(".{}.moving", name.to_string_lossy()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let copied = std::process::Command::new("/usr/bin/ditto").arg(&here).arg(&tmp).status().is_ok_and(|s| s.success());
+        if !copied { let _ = std::fs::remove_dir_all(&tmp); return fail("copy failed".into()); }
+        let mut v = std::process::Command::new("/usr/bin/codesign");
+        v.args(["--verify", "--deep", "--strict"]);
+        if !DEV { v.arg(format!("-R=anchor apple generic and certificate leaf[subject.OU] = \"{}\"", GROUP.split('.').next().unwrap_or(""))); }
+        if !v.arg(&tmp).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()) { let _ = std::fs::remove_dir_all(&tmp); return fail("the copy's signature didn't check out".into()); }
+        if dest.exists() {
+            agent("unregister");
+            stop_helper();
+            let t = sign::trash(&dest.to_string_lossy());
+            if !t["ok"].as_bool().unwrap_or(false) { let _ = std::fs::remove_dir_all(&tmp); return fail(format!("couldn't move the old copy to the Bin: {}", t["error"])); }
+        }
+        if let Err(e) = std::fs::rename(&tmp, &dest) { let _ = std::fs::remove_dir_all(&tmp); return fail(format!("{e}")); }
+        let _ = std::process::Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(&dest).stderr(std::process::Stdio::null()).status();
+        if original.exists() && original != dest && original.parent().is_some_and(place::writable) && place::kind(&original) != place::Kind::Permanent {
+            let t = sign::trash(&original.to_string_lossy());
+            if let Some(e) = t["error"].as_str() { eprintln!("puddle: couldn't move the downloaded copy to the Bin: {e}"); }
+        }
+    }
+    relaunch(&dest);
+    let h = app.clone();
+    std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(300)); h.exit(0); });
+    serde_json::json!({ "native": "move", "ok": true })
+}
+
+fn reconcile(here: &Option<std::path::PathBuf>) -> String {
+    let foreign = status().is_some_and(|st| !usable(&st, here));
+    let mut s = agent("status");
+    if s == "unsupported" { if foreign { stop_helper(); } return s; }
+    let stamp = data_dir().map(|d| d.join("agent-registered"));
+    let want = format!("{}\n{AGENT_PLIST}", here.as_ref().map(|h| h.display().to_string()).unwrap_or_default());
+    let changed = stamp.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).map_or(true, |had| had.trim() != want.trim());
+    if foreign || changed || s != "enabled" {
+        if foreign { eprintln!("puddle: the helper running belongs to another copy of Puddle; taking over"); }
+        if (foreign || changed) && matches!(s.as_str(), "enabled" | "approval") { agent("unregister"); }
+        if foreign { stop_helper(); }
+        s = agent("register");
+        if s == "enabled" { if let Some(f) = &stamp { let _ = f.parent().map(std::fs::create_dir_all); let _ = std::fs::write(f, &want); } }
+    }
+    s
 }
 
 struct Companion(std::sync::Mutex<Option<std::process::Child>>);
@@ -684,35 +959,32 @@ fn main() {
     if std::env::args().any(|a| a == "--collector") { collector_main(); }
     if std::env::args().any(|a| a == "--remove-collector") { println!("{}", agent("unregister")); std::process::exit(0); }
     move_data_dir();
-    let collector = match agent("status").as_str() { "enabled" => "enabled".to_string(), "unsupported" => "unsupported".to_string(), _ => agent("register") };
-    let approval = collector == "approval";
-    let collector = collector == "enabled";
+    let here = place::live_bundle();
+    let settled = here.as_deref().is_some_and(|b| place::kind(b) == place::Kind::Permanent);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let links: Vec<String> = argv.into_iter().filter(|a| SCHEMES.iter().any(|s| a.starts_with(&format!("{s}://")))).collect();
             later(app, move |app| for a in &links { handle_link(&app, a); });
         }))
         .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
+            let collector = if settled { reconcile(&here) } else { eprintln!("puddle: running from a temporary place; nothing is registered"); "off".to_string() };
+            let approval = collector == "approval";
+            let collector = collector == "enabled";
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Regular);
             watch_theme(app.handle());
             watch_menu_bar(app.handle());
 
-            moved_login_item(app.handle());
-            let me = MenuItem::with_id(app, "me", "Me", true, None::<&str>)?;
+            let me =MenuItem::with_id(app, "me", "Me", true, None::<&str>)?;
             let dash = MenuItem::with_id(app, "dash", "Team dashboard", true, None::<&str>)?;
             let open = MenuItem::with_id(app, "open", "Settings…", true, None::<&str>)?;
             let check = MenuItem::with_id(app, "check", "Check for updates…", true, None::<&str>)?;
             app.manage(CheckItem(check.clone()));
-            let at_login = {
-                use tauri_plugin_autostart::ManagerExt;
-                app.autolaunch().is_enabled().unwrap_or(false)
-            };
-            let login = CheckMenuItem::with_id(app, "login", "Open at login", true, at_login, None::<&str>)?;
+            let login = CheckMenuItem::with_id(app, "login", "Open at login", true, login_now(), None::<&str>)?;
             app.manage(LoginItem(login.clone()));
+            if settled && old_login_items() { set_open_at_login(app.handle(), true); }
             let report = MenuItem::with_id(app, "report", "Report a problem…", true, None::<&str>)?;
             let remove = MenuItem::with_id(app, "remove", "Remove Puddle…", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Puddle", true, None::<&str>)?;
@@ -748,11 +1020,7 @@ fn main() {
                         "check" => check_now(&app),
                         "reset" => show_main(&app, "/?app&reset"),
                         "remove" => show_main(&app, "/?app&remove"),
-                        "login" => {
-                            use tauri_plugin_autostart::ManagerExt;
-                            let on = app.autolaunch().is_enabled().unwrap_or(false);
-                            set_open_at_login(&app, !on);
-                        }
+                        "login" => { set_open_at_login(&app, !login_now()); }
                         "quit" => app.exit(0),
                         "update" => {
                             if let Some(st) = app.try_state::<UpdateMenu>() { let _ = st.item.set_text("Installing update…"); let _ = st.item.set_enabled(false); }
@@ -771,26 +1039,53 @@ fn main() {
             let child = if collector {
                 let mut up = false;
                 for i in 0..100 {
-                    if local("GET", "/api/choices").is_some() { up = true; break; }
+                    if let Some(st) = status() { if usable(&st, &here) { up = true; break; } if i == 40 { stop_helper(); } }
                     if i == 20 { kickstart(false); }
-                    if i == 50 { eprintln!("puddle: the background collector isn't answering; registering it again"); agent("unregister"); agent("register"); }
+                    if i == 60 { eprintln!("puddle: the background collector isn't answering; registering it again"); agent("unregister"); agent("register"); }
                     std::thread::sleep(Duration::from_millis(250));
                 }
-                if up { None } else { eprintln!("puddle: the background collector didn't answer; running the helper here"); ensure_services(app.handle()) }
+                if up { None } else { eprintln!("puddle: the background collector didn't answer; running the helper here"); stop_helper(); ensure_services(app.handle()) }
             } else { ensure_services(app.handle()) };
             app.manage(Companion(std::sync::Mutex::new(child)));
-            if collector {
+            if settled {
                 let h = app.handle().clone();
+                let here = here.clone();
                 std::thread::spawn(move || {
                     let mine = bundle_res().map(|r| built_of(&r)).unwrap_or(0);
                     let mut down = 0;
+                    let mut retook = std::time::Instant::now() - Duration::from_secs(600);
+                    let mut seen = None;
                     loop {
                         std::thread::sleep(Duration::from_secs(30));
+                        if stopping() { return; }
+                        let moved = where_now(&here);
+                        let sure = moved != Moved::Stay && seen == Some(std::mem::discriminant(&moved));
+                        seen = (moved != Moved::Stay).then(|| std::mem::discriminant(&moved));
+                        match if sure { moved } else { Moved::Stay } {
+                            Moved::Trashed => {
+                                if let Some(b) = place::live_bundle() { detach(&b); }
+                                agent("unregister");
+                                on_main(&h, |a| set_open_at_login(a, false));
+                                h.exit(0);
+                                return;
+                            }
+                            Moved::Elsewhere(p) => { eprintln!("puddle: this copy moved; opening it from where it is now"); relaunch(&p); h.exit(0); return; }
+                            Moved::Replaced => if let Some(r) = here.as_deref().and_then(installed_copy) { eprintln!("puddle: this copy was replaced; opening the new one"); relaunch(&r); h.exit(0); return; },
+                            _ => {}
+                        }
+                        if !collector { continue; }
                         let owns = h.try_state::<Companion>().map(|s| s.0.lock().map(|g| g.is_some()).unwrap_or(false)).unwrap_or(false);
                         if owns { continue; }
-                        let st = local("GET", "/api/status").and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok());
-                        let Some(st) = st else { down += 1; if down >= 2 { kickstart(down % 4 == 0); } continue };
+                        let Some(st) = status() else { down += 1; if down >= 2 { kickstart(down % 4 == 0); } continue };
                         down = 0;
+                        if !same_app(&st, &here) {
+                            if !usable(&st, &here) && retook.elapsed() > Duration::from_secs(600) {
+                                retook = std::time::Instant::now();
+                                eprintln!("puddle: the helper running belongs to a copy of Puddle that isn't installed; taking over");
+                                agent("unregister"); stop_helper(); agent("register"); kickstart(true);
+                            }
+                            continue;
+                        }
                         let theirs = st["built"].as_u64().unwrap_or(0);
                         if theirs > mine && mine > 0 {
                             if let Some(app_path) = std::env::current_exe().ok().and_then(|e| e.parent()?.parent()?.parent().map(|p| p.to_path_buf())) {
@@ -805,6 +1100,7 @@ fn main() {
                 let h = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(Duration::from_secs(30));
+                    if stopping() { return; }
                     let Some(state) = h.try_state::<Companion>() else { continue };
                     let exited = match state.0.lock() {
                         Ok(mut g) => match g.as_mut() { Some(c) => matches!(c.try_wait(), Ok(Some(_))), None => false },
@@ -832,7 +1128,9 @@ fn main() {
             let fresh = local("GET", "/api/status")
                 .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
                 .map_or(true, |v| v["needsSetup"].as_bool().unwrap_or(true) || v["translocated"].as_bool().unwrap_or(false));
-            if fresh {
+            if !settled {
+                show_main(&handle, "/?app&move");
+            } else if fresh {
                 show_main(&handle, "/?app");
             } else {
                 let updated = just_updated(&handle);
@@ -850,6 +1148,19 @@ fn main() {
                     let _ = h.run_on_main_thread(move || {
                         eprintln!("selftest: team window at {:?}, visible = {:?}", h3.get_webview_window("view").and_then(|w| w.url().ok()).map(|u| u.path().to_string()), h3.get_webview_window("view").map(|w| w.is_visible()));
                     });
+                });
+            } else if let Some(t) = std::env::var("PUDDLE_SELFTEST").ok().filter(|t| ["remove", "remove-all", "move"].contains(&t.as_str())) {
+                let h = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(4));
+                    let page = if t == "move" { "/?app&move" } else { "/?app&remove" };
+                    let h2 = h.clone();
+                    let _ = h.run_on_main_thread(move || show_main(&h2, page));
+                    std::thread::sleep(Duration::from_secs(3));
+                    let click = if t == "remove-all" { "document.querySelector('#forget .pick').click(); document.querySelector('#next').click()" } else { "document.querySelector('#next').click()" };
+                    let h3 = h.clone();
+                    let _ = h.run_on_main_thread(move || { if let Some(w) = h3.get_webview_window("main") { let _ = w.eval(click); } });
+                    eprintln!("selftest: pressed {t}");
                 });
             } else if std::env::var("PUDDLE_SELFTEST").is_ok() {
                 let h = handle.clone();

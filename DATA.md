@@ -9,8 +9,9 @@ Every claim on this page points at the code that makes it true. If you find a pl
 this page says, that's a bug: please [report it](SECURITY.md).
 
 Counting runs in a small background process that is part of the Puddle app (System Settings → General → Login Items lists it as
-Puddle; `companion-app/src/main.rs`, `--collector`). Quitting the Puddle window doesn't stop it; **Remove Puddle** does, and
-leaves nothing running.
+Puddle; `companion-app/src/main.rs`, `--collector`). Quitting the Puddle window doesn't stop it; **Remove Puddle** or
+dragging Puddle to the Bin does, and leaves nothing running. Only the copy in Applications registers anything: a copy opened
+from Downloads or a disk image registers nothing and offers to move itself.
 
 ## Without signing in: nothing leaves your Mac
 

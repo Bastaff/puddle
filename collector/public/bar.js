@@ -36,8 +36,8 @@
   globalThis.PUDDLE_GEAR = I.gear;
 
   const has = { share: page === 'me', demo: page === 'team', arrange: dash, learn: dash, sound: page === 'team', range: dash };
-  const rangeNow = (() => { try { const r = page === 'team' ? JSON.parse(store.get('cu2') || '{}').range || '7d' : (sessionStorage.getItem('pv-range') || '7d'); return r === 'today' || r === '1d' ? '7d' : r; } catch { return '7d'; } })();
-  const ranges = [['7d', '7D', 'Last 7 days'], ['30d', '30D', 'Last 30 days'], ['90d', '90D', 'Last 90 days']];
+  const rangeNow = (() => { try { const r = page === 'team' ? JSON.parse(store.get('cu2') || '{}').range || '7d' : (sessionStorage.getItem('pv-range') || '7d'); return r === 'today' ? '7d' : r; } catch { return '7d'; } })();
+  const ranges = [['1d', '1D', 'One day'], ['7d', '7D', 'Last 7 days'], ['30d', '30D', 'Last 30 days'], ['90d', '90D', 'Last 90 days']];
   const CARET = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 4.6 6 7.6l3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const keep = [...bar.children];
   const settingsHref = helper ? site('/settings') : '/settings';
@@ -48,7 +48,7 @@
 <span class="bar-gap"></span>
 <span class="bar-tools">
 <button class="pill status" id="status" type="button" data-learn="bar:health" aria-live="polite" hidden><i class="dot"></i><span>…</span></button>
-${has.range ? `<span class="range-pick" data-learn="bar:range"><button type="button" class="rp-btn" id="range-btn" aria-haspopup="menu" aria-expanded="false" title="Date range"><span class="rp-now">${(ranges.find((r) => r[0] === rangeNow) || ranges[1])[1]}</span>${CARET}</button><nav class="rp-menu" id="range" aria-label="Date range" role="menu" hidden>${ranges.map(([k, l, long]) => `<button type="button" role="menuitemradio" data-r="${k}" aria-pressed="${k === rangeNow}"><b>${l}</b><span>${long}</span></button>`).join('')}</nav></span>` : ''}
+${has.range ? `<span class="range-pick" data-learn="bar:range"><button type="button" class="day-step" id="day-prev" aria-label="Previous day" title="Previous day" hidden>‹</button><button type="button" class="rp-btn" id="range-btn" aria-haspopup="menu" aria-expanded="false" title="Date range"><span class="rp-now">${(ranges.find((r) => r[0] === rangeNow) || ranges[1])[1]}</span>${CARET}</button><nav class="rp-menu" id="range" aria-label="Date range" role="menu" hidden>${ranges.map(([k, l, long]) => `<button type="button" role="menuitemradio" data-r="${k}" aria-pressed="${k === rangeNow}"><b>${l}</b><span>${long}</span></button>`).join('')}</nav><button type="button" class="day-step" id="day-next" aria-label="Next day" title="Next day" hidden>›</button></span>` : ''}
 ${has.demo ? `<button class="pill demo-btn" id="demo-btn" type="button" data-act="demo" data-tuck="5" aria-pressed="false" data-learn="bar:demo" title="A synthetic demo team to try things on. Your data is untouched.">Demo</button>` : ''}
 ${has.share ? `<button class="pill primary" id="share-live" type="button" data-tuck="5" title="A public page of your own agent work, live">Share live</button>` : ''}
 ${has.arrange ? `<button class="icon-btn lay-btn" id="arrange-btn" type="button" data-tuck="3" aria-pressed="false" aria-label="Arrange" data-learn="bar:arrange" title="Arrange the page: move, resize and hide cards">${I.grid}<span class="lay-n" hidden></span></button>` : ''}
@@ -135,7 +135,16 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
   const rp = bar.querySelector('#range'), rpBtn = bar.querySelector('#range-btn');
   if (rp && rpBtn) {
     const pop = popup(rpBtn, () => ({ panel: rp, first: rp.querySelector('[aria-pressed="true"]') }));
-    const label = () => { const b = rp.querySelector('[aria-pressed="true"]'); if (b) rpBtn.querySelector('.rp-now').textContent = b.querySelector('b').textContent; };
+    const prev = bar.querySelector('#day-prev'), next = bar.querySelector('#day-next'), W = () => globalThis.PuddleWhen;
+    const label = () => {
+      const b = rp.querySelector('[aria-pressed="true"]'), day = b?.dataset.r === '1d' && W();
+      if (b) rpBtn.querySelector('.rp-now').textContent = day ? W().dayLabel() : b.querySelector('b').textContent;
+      prev.hidden = next.hidden = !day; next.disabled = Boolean(day) && W().dayOff() >= 0;
+    };
+    const step = (n) => { if (prev.hidden || (n > 0 && next.disabled)) return; W().setDay(W().dayOff() + n); label(); };
+    prev.onclick = () => step(-1); next.onclick = () => step(1);
+    addEventListener('keydown', (e) => { if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return; if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1); });
+    rp.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b?.dataset.r === '1d' && b.getAttribute('aria-pressed') !== 'true') try { sessionStorage.setItem('pv-day', '0'); } catch {} }, true);
     rp.addEventListener('click', (e) => { if (e.target.closest('button')) setTimeout(() => pop.close(true)); });
     new MutationObserver(label).observe(rp, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
     label();

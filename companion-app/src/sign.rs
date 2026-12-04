@@ -12,6 +12,10 @@ extern "C" {
     fn puddle_attest(hash: *const u8, len: usize) -> *mut c_char;
     fn puddle_free(p: *mut c_char);
     fn puddle_agent(op: *const c_char, plist: *const c_char) -> *mut c_char;
+    fn puddle_login(op: *const c_char) -> *mut c_char;
+    fn puddle_forget(group: *const c_char) -> *mut c_char;
+    fn puddle_trash(path: *const c_char) -> *mut c_char;
+    fn puddle_original(path: *const c_char) -> *mut c_char;
 }
 
 fn take(p: *mut c_char) -> Value {
@@ -24,6 +28,14 @@ fn take(p: *mut c_char) -> Value {
 pub fn agent(op: &str, plist: &str) -> Value {
     let (o, p) = (CString::new(op).unwrap(), CString::new(plist).unwrap());
     take(unsafe { puddle_agent(o.as_ptr(), p.as_ptr()) })
+}
+
+pub fn login(op: &str) -> Value { let o = CString::new(op).unwrap(); take(unsafe { puddle_login(o.as_ptr()) }) }
+pub fn forget(group: &str) -> Value { let g = CString::new(group).unwrap(); take(unsafe { puddle_forget(g.as_ptr()) }) }
+pub fn trash(path: &str) -> Value { let Ok(p) = CString::new(path) else { return json!({"ok": false}) }; take(unsafe { puddle_trash(p.as_ptr()) }) }
+pub fn original(path: &str) -> String {
+    let Ok(p) = CString::new(path) else { return path.to_string() };
+    take(unsafe { puddle_original(p.as_ptr()) })["path"].as_str().unwrap_or(path).to_string()
 }
 
 pub const MARK: &str = "\u{1}puddle ";

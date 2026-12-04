@@ -74,12 +74,14 @@ files (backed up first). Signing out puts them back. Exactly what is written whe
 
 ## Uninstall
 
-1. Menu bar → right-click Puddle → **Remove Puddle…**. It puts Claude Code's and Codex's settings back, signs this
-   Mac out, stops Puddle opening at login and quits.
-2. Drag Puddle from Applications to the Bin.
-3. Your history on this Mac is in `~/.puddle`: delete that folder to remove it too.
+Menu bar → right-click Puddle → **Remove Puddle…** → **Remove Puddle**. In one step it puts Claude Code's and Codex's
+settings back, signs this Mac out and cancels its key on the website, stops background counting and opening at login,
+and moves Puddle to the Bin. Tick **Also delete my history on this Mac** to delete `~/.puddle`, Puddle's caches and
+this Mac's device key too. If a step can't finish, Puddle says which one and offers **Try again**.
 
-From a terminal, `puddle off` does step 1's settings part.
+Dragging Puddle to the Bin also works: within a minute it puts the agents' settings back and stops counting.
+
+From a terminal, `puddle off` puts the agents' settings back.
 
 ## For developers
 

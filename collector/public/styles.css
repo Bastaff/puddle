@@ -256,7 +256,10 @@ body.hosted [data-act="test"], body.hosted [data-act="recover"], body.hosted [da
 .sb-path span { color: var(--ink); background: var(--surface); box-shadow: var(--shadow); }
 .sb-path .sb-wait { width: 7.5rem; background: var(--wash); box-shadow: none; animation: sk-pulse 1.4s ease-in-out infinite; }
 @media (max-width: 37.5em) { .sb-path li:not(:last-child):not(:nth-last-child(2)) { display: none; } }
-.range-pick { flex: none; margin-right: 0.25rem; }
+.range-pick { flex: none; display: inline-flex; align-items: center; gap: 0.25rem; margin-right: 0.25rem; }
+.day-step { width: 2.25rem; height: 2.25rem; border: 0; border-radius: calc(0.75rem * var(--sq)); background: var(--surface); box-shadow: var(--shadow-sm); color: var(--ink); font: inherit; font-size: 1.125rem; font-weight: 800; cursor: pointer; }
+.day-step:hover { background: var(--wash); }
+.day-step:disabled { opacity: .35; cursor: default; }
 .rp-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 4.125rem; gap: 0.25rem; height: 2.25rem; border: 0; background: var(--surface); box-shadow: var(--shadow-sm); color: var(--ink); font: inherit; font-size: 0.8125rem; font-weight: 800; padding: 0 0.5625rem 0 0.6875rem; border-radius: calc(0.75rem * var(--sq)); cursor: pointer; }
 .rp-btn:hover, .rp-btn[aria-expanded="true"] { background: var(--wash); }
 .rp-menu { position: absolute; z-index: 30; min-width: 11.875rem; display: flex; flex-direction: column; gap: 1px; padding: 0.375rem;

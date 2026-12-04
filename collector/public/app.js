@@ -5,7 +5,7 @@ const SOLO = document.body.classList.contains('personal');
 const HOUR = 3600_000, DAY = 24 * HOUR;
 const state = { range: '7d' };
 try { Object.assign(state, JSON.parse(localStorage.getItem('cu2') || '{}')); } catch {}
-if (state.range === 'today' || state.range === '1d') state.range = '7d';
+if (state.range === 'today') state.range = '7d';
 delete state.user; delete state.tab; delete state.zoom; delete state.fit;
 const save = () => { try { localStorage.setItem('cu2', JSON.stringify(state)); } catch {} };
 let D = null;
@@ -63,9 +63,8 @@ const isLive = (p) => p.last_active && Date.now() - p.last_active < 3 * 60_000;
 const displayName = (p) => p?.name || (p?.email || '').replace(/@.*/, '') || 'Unknown';
 const avatar = (p, cls = '') => `<span class="avatar ${cls}" style="background:${colorOf(p.user_key)}">${esc(initials(p))}<span class="presence${isLive(p) ? ' on' : ''}"></span></span>`;
 
-const RANGE_DAYS = { '1d': 1, '7d': 7, '30d': 30, '90d': 90 };
 function bounds() {
-  const w = PuddleWhen.window(RANGE_DAYS[state.range] || 7);
+  const w = PuddleWhen.span(state.range);
   return { from: w.from, to: w.to, len: w.to - w.from };
 }
 if (new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).get('demo') === '1') state.demo = true;
@@ -600,7 +599,7 @@ const cards = (() => {
   const els = (c) => [...document.querySelectorAll(c.near)].filter((el) => shownCard(el.dataset.card));
   const shown = (c) => els(c).some((el) => el.getClientRects().length > 0);
   const got = {}, gotFor = {}, seen = new Set(), asked = {}, tries = {}, retry = {};
-  const paramsKey = () => `${state.range}|${new Date().toDateString()}`;
+  const paramsKey = () => `${PuddleWhen.key(state.range)}|${new Date().toDateString()}`;
   let newest = 0;
   const fetchCard = async (c) => {
     const want = asked[c.key] = paramsKey();
@@ -639,17 +638,17 @@ const cards = (() => {
 })();
 
 let loading = null, again = false;
-const rangeBounds = (r) => { const w = PuddleWhen.window(RANGE_DAYS[r] || 7); return { from: w.from, to: w.to }; };
+const rangeBounds = (r) => { const w = PuddleWhen.span(r); return { from: w.from, to: w.to }; };
 const inflight = new Map();
 let viewCtl = null;
 function fetchView(r, { prefetch = false } = {}) {
-  const hit = inflight.get(r);
-  if (!prefetch && hit && Date.now() - hit.at < 5000) { inflight.delete(r); return hit.promise; }
+  const k = PuddleWhen.key(r), hit = inflight.get(k);
+  if (!prefetch && hit && Date.now() - hit.at < 5000) { inflight.delete(k); return hit.promise; }
   const { from, to } = rangeBounds(r);
   const bq = new URLSearchParams({ from, to });
   const tq = new URLSearchParams({ from, to, tz: tzMin(), parts: 'core', ...(skipped() ? { skip: skipped() } : {}) });
   let signal;
-  if (!prefetch) { if (viewCtl && viewCtl.range !== r) viewCtl.abort(); viewCtl = new AbortController(); viewCtl.range = r; signal = viewCtl.signal; }
+  if (!prefetch) { if (viewCtl && viewCtl.range !== k) viewCtl.abort(); viewCtl = new AbortController(); viewCtl.range = k; signal = viewCtl.signal; }
   const opt = { signal, ...(prefetch ? { headers: { 'x-puddle-prefetch': '1' } } : {}) };
   const get = (u) => fetch(api(u), opt).then((x) => { if (x.headers.get('x-puddle-stale')) both.stale = true; if (!prefetch && gone(x.status)) return new Promise(() => {}); return x.ok ? x.json() : Promise.reject(new Error(`view ${x.status}`)); });
   const b = get('/api/board?' + bq), t = state.demo ? Promise.all([get('/api/team?' + tq), get('/api/cards/lines?' + tq).catch(() => null)]).then(([x, l]) => (l?.codeLines ? { ...x, codeLines: l.codeLines } : x)) : PuddleCards.load(get, PuddleCards.TEAM, tq).then((rs) => PuddleCards.merge(rs)), both = Object.assign(Promise.all([b, t]), { team: t, boardIn: false, stale: false });
@@ -657,13 +656,14 @@ function fetchView(r, { prefetch = false } = {}) {
   return both;
 }
 function prefetch(r) {
-  if (r === state.range || inflight.has(r)) return;
-  const promise = fetchView(r, { prefetch: true }); promise.catch(() => inflight.delete(r));
-  inflight.set(r, { at: Date.now(), promise });
+  const k = PuddleWhen.key(r);
+  if (r === state.range || inflight.has(k)) return;
+  const promise = fetchView(r, { prefetch: true }); promise.catch(() => inflight.delete(k));
+  inflight.set(k, { at: Date.now(), promise });
   promise.then(([board, team]) => remember(viewKey(r), { board, team })).catch(() => {});
 }
 let shownKey = null, staleTries = 0, staleTimer = null, failed = 0, failTimer = null;
-const viewKey = (r = state.range) => `puddle-view:${state.demo ? 'demo' : TEAM || 'me'}|${r}|${skipped()}`;
+const viewKey = (r = state.range) => `puddle-view:${state.demo ? 'demo' : TEAM || 'me'}|${PuddleWhen.key(r)}|${skipped()}`;
 function remember(key, v) {
   try {
     sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), ...v }));
@@ -728,11 +728,11 @@ async function load() {
   return loading;
 }
 
-const RANGE_LABEL = { '7d': 'Last 7 days', '30d': 'Last 30 days', '90d': 'Last 90 days' };
+const RANGE_LABEL = { '1d': 'One day', '7d': 'Last 7 days', '30d': 'Last 30 days', '90d': 'Last 90 days' };
 function renderTeamCards() {
   const T = globalThis.TeamCards; if (!T || !D) return;
   const ppl = new Map(D.team.people.map((p) => [p.user_key, p])), { from, to } = bounds();
-  const ctx = { team: D.team, period: RANGE_LABEL[state.range] || 'Last 7 days', win: { from, to }, days: Math.max(1, Math.round((to - from) / DAY)), cat: { CATS, CAT },
+  const ctx = { team: D.team, period: state.range === '1d' ? PuddleWhen.dayLabel() : RANGE_LABEL[state.range] || 'Last 7 days', win: { from, to }, days: Math.max(1, Math.round((to - from) / DAY)), cat: { CATS, CAT },
     colorOf, nameOf: (k) => shortName(ppl.get(k)), lines: D.team.codeLines || null };
   const labName = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).get('lab'), labT = labName && T[`${labName.replace(/s$/, '')}Lab`];
   if (labT) {
@@ -872,6 +872,7 @@ for (const b of document.querySelectorAll('#range button')) b.onclick = () => {
   for (const x of document.querySelectorAll('#range button')) x.setAttribute('aria-pressed', String(x === b));
   load();
 };
+addEventListener('puddle-day', () => { if (state.range === '1d') load(); });
 for (const b of document.querySelectorAll('#range button')) { b.addEventListener('pointerenter', () => prefetch(b.dataset.r)); b.addEventListener('pointerdown', () => prefetch(b.dataset.r)); }
 const learnBtn = $('#learn-btn');
 function applyLearn() { document.body.classList.toggle('learn', LEARN.on); learnBtn.setAttribute('aria-pressed', String(LEARN.on)); learnBtn.title = LEARN.on ? 'Learn mode on: hover anything for an explanation' : 'Learn mode: explain everything'; }

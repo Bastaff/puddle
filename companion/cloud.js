@@ -196,14 +196,27 @@ export function makeCloud({ dir, env = process.env, fetchImpl = fetch, log = () 
       return { adopted, refused };
     },
     email() { try { return fs.readFileSync(emailFile, 'utf8').trim() || null; } catch { return null; } },
-    async signOut({ forget = true } = {}) {
-      if (forget) fs.rmSync(keysFile, { force: true });
-      if (env.PUDDLE_DEV) { await call('POST', '/api/token/revoke', {}).catch(() => null); for (const f of [inviteFile, emailFile, path.join(dir, 'token'), path.join(dir, 'url')]) fs.rmSync(f, { force: true }); return { ok: true }; }
-      const out = await new Promise((resolve) => execFile('sh', [plugin, 'off'], { env: { ...env, PUDDLE_DIR: dir } },
-        (err, stdout, stderr) => resolve({ ok: !err, text: String(stdout || '') + String(stderr || '') })));
-      if (!out.ok) log(`sign out: ${out.text}`);
+    async signOut({ forget = true, revoke = forget } = {}) {
+      const url = read('url'), keys = [...new Set([read('token'), ...(forget ? readKeys() : [])].filter((k) => KEY.test(k || '')))];
+      let revoked = true;
+      if (revoke && url) {
+        for (const k of keys) {
+          let s = 0;
+          for (let i = 0; i < 2 && !(s === 200 || s === 401); i++) s = await fetchImpl(url + '/api/token/revoke', { method: 'POST', headers: { authorization: `Bearer ${k}`, 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(10_000) }).then((r) => r.status, () => 0);
+          if (!(s === 200 || s === 401)) revoked = false;
+        }
+        if (!revoked) { addKeys(keys); log('sign out: the website could not be reached to cancel this Mac\'s key'); }
+      }
+      if (forget && revoked) fs.rmSync(keysFile, { force: true });
+      if (!forget) addKeys(keys);
+      let agents = { ok: true, text: '' };
+      if (!env.PUDDLE_DEV) {
+        agents = await new Promise((resolve) => execFile('sh', [plugin, 'off'], { env: { ...env, PUDDLE_DIR: dir } },
+          (err, stdout, stderr) => resolve({ ok: !err, text: String(stdout || '') + String(stderr || '') })));
+        if (!agents.ok) log(`sign out: ${agents.text}`);
+      }
       for (const f of [inviteFile, emailFile, path.join(dir, 'token'), path.join(dir, 'url')]) fs.rmSync(f, { force: true });
-      return { ok: true };
+      return { ok: agents.ok && revoked, revoked, agents: agents.ok, text: agents.text.trim().slice(0, 300) };
     },
     credentials: () => ({ token: read('token'), url: read('url') }),
     async connectAgent(only) {
