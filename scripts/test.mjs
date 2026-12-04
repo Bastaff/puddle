@@ -8,7 +8,7 @@ const files = process.argv.slice(2).length ? process.argv.slice(2) : fs.readdirS
 const AT_ONCE = Math.max(1, Math.min(4, Math.floor(os.cpus().length / 2)));
 const MIN_FREE = 1.5e9;
 const free = () => { try { const s = fs.statfsSync(os.tmpdir()); return s.bavail * s.bsize; } catch { return Infinity; } };
-const count = (out, k) => Number(out.match(new RegExp(`^ℹ ${k} (\\d+)`, 'm'))?.[1] || 0);
+const count = (out, k) => Number(out.match(new RegExp(`^(?:ℹ|#) ${k} (\\d+)`, 'm'))?.[1] || 0);
 
 const totals = { tests: 0, pass: 0, fail: 0, cancelled: 0 }, failed = [];
 let peak = 0, running = 0;

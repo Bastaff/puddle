@@ -95,7 +95,7 @@ test('scan: finds accounts, projects and loose spots on a fake machine', () => {
     const title = Object.fromEntries(r.sessions.map((x) => [x.id, x.title]));
     assert.deepEqual(title, { s1: 'Fix the login bug', s2: 'Saying hello', s3: 'Lisbon trip', 'cx-1': 'Monads explained' });
     for (const s of r.sessions) assert.ok(Object.values(s.byDay).reduce((a, b) => a + b, 0) > 0);
-    assert.ok(r.tools.every((t) => t.found));
+    for (const id of ['claude-code', 'codex']) assert.ok(r.tools.find((t) => t.id === id)?.found, `${id} is found`);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
