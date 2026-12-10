@@ -7,7 +7,7 @@
     tools: 0, toolFail: 0, apiErrors: 0, failRate: null, asks: 0, rejects: 0, decisions: 0, cacheHit: null, compactions: 0, medianWait: null,
     features: { skills: 0, mcp: 0, subagents: 0, web: 0, edits: 0, mentions: 0 }, featureNames: { skills: [], mcp: [], subagents: [], plugins: [] },
     output: { added: 0, removed: 0 }, models: [], effort: {}, clients: [], context: null, mix: {}, runs: { prompts: 0, long: 0, chat: 0, smooth: 0, longest: 0 },
-    work: { you: 0, agent: 0, days: [] }, today: { you: 0, youByHour: zeros(24), usualYou: 0, typicalYou: zeros(24) }, recent: [], flags: [], hiddenFlags: [], plan: null,
+    work: { you: 0, agent: 0, days: [] }, today: { minutes: 0, byHour: zeros(24), you: 0, youByHour: zeros(24), usualYou: 0, typicalYou: zeros(24) }, recent: [], flags: [], hiddenFlags: [], plan: null,
     five_pct: null, week_pct: null, now: { lastTs: null, last: null, toolTs: null, doing: null, tool: null, promptTs: null, everTs: null, sessions: [] },
   });
   function merge(parts, { single = false } = {}) {
@@ -26,8 +26,16 @@
     out.people = [...by.values()].filter((p) => p.user_key != null).sort((a, b) => order.indexOf(a.user_key) - order.indexOf(b.user_key));
     return out;
   }
-  async function load(get, names, qs) {
-    return Promise.all(names.map((n) => get(`/api/card/${n}?${qs}`)));
+  const wait = (n) => Math.min(60_000, 1000 * 2 ** n);
+  async function load(get, names, qs, late) {
+    const ask = (n) => get(`/api/card/${n}?${qs}`);
+    if (!late) return Promise.all(names.map(ask));
+    const got = await Promise.allSettled(names.map(ask)), rs = got.map((g) => (g.status === 'fulfilled' ? g.value : null));
+    const no = names.filter((n, i) => got[i].status === 'rejected'), why = got.find((g) => g.status === 'rejected')?.reason;
+    if (no.length === names.length || no.includes('people') || why?.name === 'AbortError') throw why;
+    const again = (n, i) => setTimeout(() => late.live() && ask(n).then((r) => { if (!late.live()) return; rs[names.indexOf(n)] = r; late.got(rs); }, (e) => e?.name !== 'AbortError' && again(n, i + 1)), wait(i));
+    for (const n of no) again(n, 1);
+    return rs;
   }
   function person(m) {
     if (m.person) return m;

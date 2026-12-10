@@ -29,19 +29,9 @@ const compact = (n) => {
   if (a >= 1e3) return one(n / 1e3, 'k');
   return new Intl.NumberFormat(undefined, { maximumFractionDigits: a < 10 ? 1 : 0 }).format(n);
 };
-const clock = (ms) => {
-  if (ms == null) return '—';
-  const t = Math.round(ms / 1000), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
-  return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
-};
-const usd = (n) => (n == null ? '—' : n > 0 && n < 0.01 ? '<$0.01' : '$' + (n >= 1000 ? compact(n) : n.toFixed(n >= 100 ? 0 : 2)));
 const dur = (ms) => (ms == null ? '—' : ms < 1000 ? `${Math.round(ms)}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s` : ms < HOUR ? `${Math.floor(ms / 60_000)}m${pad(Math.round((ms % 60_000) / 1000))}` : `${Math.floor(ms / HOUR)}h${pad(Math.floor((ms % HOUR) / 60_000))}`);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const pad = (n) => String(n).padStart(2, '0');
-const ago = (t) => { if (!t) return 'never'; const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`; };
-const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+const { esc, pad, ago } = globalThis.PuddleFmt;
 const SLOTS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s7)', 'var(--s8)'];
-const WAIT = [{ key: 'claude', label: 'Claude', color: 'var(--s1)' }, { key: 'tools', label: 'Tools', color: 'var(--s2)' }];
 
 let people = [];
 const colorOf = (key) => SLOTS[Math.max(0, people.findIndex((p) => p.user_key === key))] || 'var(--k-other)';
@@ -58,10 +48,8 @@ const initials = (p) => {
 const flag = (cc) => (cc && /^[A-Z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc].map((c) => 127397 + c.charCodeAt(0))) : '');
 const regionName = (cc, lang) => { try { return new Intl.DisplayNames(lang ? [lang] : undefined, { type: 'region' }).of(cc); } catch { return cc; } };
 const localTime = (tz) => { try { return new Date().toLocaleTimeString([], { timeZone: tz, hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
-const localHour = (tz) => { try { return +new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: 'numeric', hour12: false }).format(new Date()); } catch { return 12; } };
 const isLive = (p) => p.last_active && Date.now() - p.last_active < 3 * 60_000;
 const displayName = (p) => p?.name || (p?.email || '').replace(/@.*/, '') || 'Unknown';
-const avatar = (p, cls = '') => `<span class="avatar ${cls}" style="background:${colorOf(p.user_key)}">${esc(initials(p))}<span class="presence${isLive(p) ? ' on' : ''}"></span></span>`;
 
 function bounds() {
   const w = PuddleWhen.span(state.range);
@@ -118,73 +106,6 @@ document.addEventListener('mousemove', (e) => {
   if (e.target.closest?.('[data-learn]')) { showTip(e, ''); learnTip = true; } else if (learnTip) { hideTip(); learnTip = false; }
 });
 
-function niceMax(v) {
-  if (!v) return 1;
-  const e = Math.pow(10, Math.floor(Math.log10(v)));
-  for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * e >= v) return m * e;
-  return 10 * e;
-}
-
-function bars(el, keys, rowsByKey, series, o = {}) {
-  const W = el.clientWidth || 400, H = el.clientHeight || 160;
-  const m = { l: o.noY ? 2 : 36, r: 2, t: 6, b: o.noX ? 4 : 18 };
-  const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const tot = keys.map((k) => series.reduce((s, sr) => s + (rowsByKey[k]?.[sr.key] || 0), 0));
-  const max = niceMax(Math.max(0, ...tot));
-  const y = (v) => m.t + ih - (v / max) * ih;
-  const step = iw / Math.max(1, keys.length);
-  const bw = Math.max(2, Math.min(o.maxBar || 22, step * 0.72));
-  const fmt = o.fmt || compact;
-  const empty = !tot.some(Boolean);
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.aria || 'chart')}">`;
-  const clean = (v) => { const e = Math.pow(10, Math.floor(Math.log10(v))); return [1, 2, 2.5, 5, 10].some((m) => Math.abs(v / e - m) < 1e-9); };
-  const nt = [4, 3, 2, 5].find((n) => clean(max / n)) || 3;
-  for (let i = 0; i <= (empty || o.noY ? 0 : nt); i++) {
-    const v = (max / nt) * i, yy = y(v);
-    s += `<line class="${i ? 'gl' : 'bl'}" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/>`;
-    if (!o.noY && i) s += `<text x="${m.l - 6}" y="${yy + 3}" text-anchor="end">${fmt(v, true)}</text>`;
-  }
-  if (empty || o.noY) s += `<line class="bl" x1="${m.l}" x2="${W - m.r}" y1="${y(0)}" y2="${y(0)}"/>`;
-  const every = o.every || Math.max(1, Math.ceil(keys.length / Math.max(1, Math.floor(iw / 56))));
-  keys.forEach((k, i) => {
-    const cx = m.l + step * i + step / 2;
-    if (!o.noX && i % every === 0) s += `<text x="${cx}" y="${H - 4}" text-anchor="middle">${esc(o.label ? o.label(k) : k)}</text>`;
-    let base = 0;
-    const segs = series.map((sr) => ({ sr, v: rowsByKey[k]?.[sr.key] || 0 })).filter((x) => x.v > 0);
-    const now = o.highlightLast && i === keys.length - 1;
-    if (now) s += '<g class="now">';
-    segs.forEach((g, j) => {
-      const y0 = y(base), y1 = y(base + g.v), top = j === segs.length - 1;
-      const h = Math.max(1, y0 - y1 - (top ? 0 : 2));
-      const r = top ? Math.min(3, h, bw / 2) : 0, x0 = cx - bw / 2, yt = y0 - h;
-      s += r ? `<path fill="${g.sr.color}" d="M${x0},${y0}V${yt + r}Q${x0},${yt} ${x0 + r},${yt}H${x0 + bw - r}Q${x0 + bw},${yt} ${x0 + bw},${yt + r}V${y0}Z"/>`
-             : `<rect fill="${g.sr.color}" x="${x0}" y="${yt}" width="${bw}" height="${h}"/>`;
-      base += g.v;
-    });
-    if (now) s += '</g>';
-    s += `<rect class="hit" data-i="${i}" x="${m.l + step * i}" y="${m.t}" width="${step}" height="${ih}" rx="3"/>`;
-  });
-  if (empty) s += `<text class="nodata" x="${m.l + iw / 2}" y="${m.t + ih / 2}" text-anchor="middle">—</text>`;
-  el.innerHTML = s + '</svg>';
-  for (const h of el.querySelectorAll('.hit')) {
-    const i = +h.dataset.i, k = keys[i];
-    hover(h, () => `<b>${esc(o.title ? o.title(k) : k)}</b>` + rows(series.map((sr) => [sr.label, fmt(rowsByKey[k]?.[sr.key] || 0), sr.color])) + (series.length > 1 ? rows([['Total', fmt(tot[i])]]) : ''));
-  }
-}
-
-function ring(segments, value, unit, label, sev = '') {
-  const R = 38, C = 2 * Math.PI * R;
-  let off = 0, arcs = '';
-  for (const g of segments) {
-    const len = Math.max(0, Math.min(1, g.v)) * C;
-    if (len > 0.5) arcs += `<circle cx="50" cy="50" r="${R}" fill="none" stroke="${g.color}" stroke-width="10" stroke-dasharray="${Math.max(0.1, len - (segments.length > 1 ? 1.5 : 0))} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 50 50)" stroke-linecap="${segments.length > 1 ? 'butt' : 'round'}"/>`;
-    off += len;
-  }
-  return `<svg viewBox="0 0 100 100" role="img" aria-label="${esc(label + ' ' + value)}">
-    <circle class="track" cx="50" cy="50" r="${R}" fill="none" stroke-width="10"/>${arcs}
-    <text class="rv" x="50" y="${unit ? 53 : 57}" text-anchor="middle">${esc(value)}</text>
-    ${unit ? `<text class="ru" x="50" y="67" text-anchor="middle">${esc(unit)}</text>` : ''}</svg>`;
-}
 const REDUCED = { get matches() { return !Motion.any(); } };
 const CAT = {
   read:  { label: 'Read',   verb: 'Reading',     c: 'var(--k-read)',  ic: '<circle cx="6.8" cy="6.8" r="5.4" opacity=".35"/><circle cx="6.8" cy="6.8" r="2.6"/><rect x="9.4" y="10.7" width="6.2" height="3" rx="1.5" transform="rotate(45 12.5 12.2)"/>' },
@@ -212,21 +133,8 @@ const catOf = (tool) => {
   if (t.startsWith('mcp__') || t === 'mcp_tool') return 'mcp';
   return 'other';
 };
-const dominant = (mix) => { let best = null; for (const k of CATS) if ((mix[k] || 0) > (mix[best] || 0)) best = k; return best; };
 
 const AG = () => globalThis.PuddleAgents;
-const agentMark = (a) => AG().mark(a);
-const liveSessions = (p, within = 3 * 60_000) => (p.now?.sessions || []).filter((x) => Date.now() - x.ts < within);
-function agentsNow(p) {
-  const by = new Map();
-  for (const x of liveSessions(p)) { const a = x.agent || 'claude-code'; (by.get(a) || by.set(a, []).get(a)).push(x); }
-  if (!by.size) return '';
-  return `<span class="agents-now">${[...by].map(([a, list]) => {
-    const apps = new Map(); for (const x of list) { const l = AG()?.client(x.client)?.label; if (l) apps.set(l, (apps.get(l) || 0) + 1); }
-    const tip = `${AG()?.agent(a).name || a}${list.length > 1 ? ` ×${list.length}` : ''}${apps.size ? ` · ${[...apps].map(([l, n]) => (n > 1 ? `${l} ×${n}` : l)).join(', ')}` : ''}`;
-    return `<span class="an" title="${esc(tip)}" aria-label="${esc(tip)}">${agentMark(a)}${list.length > 1 ? `<b>×${list.length}</b>` : ''}</span>`;
-  }).join('')}</span>`;
-}
 
 const MACS = new Map();
 async function macs() {
@@ -262,7 +170,7 @@ const stripSlots = () => {
   if (days.length <= 31) return days.map((k) => [k]);
   const out = []; for (const k of days) { if (!out.length || new Date(`${k}T12:00:00`).getDay() === 1) out.push([]); out.at(-1).push(k); } return out;
 };
-const hmm = (m) => `${Math.floor((m || 0) / 60)}:${String(Math.round((m || 0) % 60)).padStart(2, '0')}`;
+const hmm = (m) => { const t = Math.round(m || 0); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 
 const personHref = (p) => { const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search), team = q.get('team'), slug = (location.pathname.match(/^\/team\/([a-z0-9-]+)\/?$/) || [])[1];
   if (state.demo && q.get('crew') === 'home' && /^demo-[a-z]+$/.test(p.user_key)) return `/demo/@${p.user_key.slice(5)}`;
@@ -273,9 +181,9 @@ const agentsOf = (p) => { const by = new Map();
   for (const c of p.clients || []) { const a = AG()?.client(c.client)?.agent || 'claude-code'; by.set(a, (by.get(a) || 0) + c.sessions); }
   return [...by].sort((a, b) => b[1] - a[1]); };
 const sansLabel = (text, label) => { const t = String(text || ''), l = String(label || ''); return l && t.toLowerCase().startsWith(l.toLowerCase()) ? t.slice(l.length).replace(/^\s*[:·—-]\s*/, '') || t : t; };
-const sevOf = (v) => (v >= 95 ? 'var(--critical)' : v >= 80 ? 'var(--warn)' : 'var(--s1)');
-const limRows = (p, row) => { const pl = p.plan; if (!pl || pl.stale) return '';
-  return (pl.agents?.length ? pl.agents : [pl]).flatMap((a) => [['5H', a.five_pct], ['7D', a.week_pct]].filter(([, v]) => v != null)
+const sevOf = globalThis.PuddleLook.sev;
+const limRows = (p, row) => {
+  return globalThis.PuddleLook.plans(p).flatMap((a) => [['5H', a.five_pct], ['7D', a.week_pct]].filter(([, v]) => v != null)
     .map(([w, v]) => { const id = AG()?.planTool(a.agent) || a.agent; return row(`<span class="pv-lim${w === '5H' ? ' short' : ''}">${AG()?.mark(id, 12) || ''}${w}</span>`, `<b${v >= 95 ? ' class="bad"' : ''}>${Math.round(v)}%</b>`, v / 100, AG()?.color(id) || sevOf(v)); })).join(''); };
 const STOPWATCH = '<svg viewBox="0 0 12 12"><circle cx="6" cy="6.5" r="4.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6 4v2.6l1.6 1M4.5 1h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 const pjSide = (x) => {
@@ -313,7 +221,7 @@ function renderSquares(team) {
   const maxM = Math.max(1, ...team.flatMap((p) => [p.activeMinutes || 0, p.work?.you || 0]));
   sqNow.ix = ix; sqNow.maxM = maxM;
   const items = list.map((p) => {
-    const st = nowState(p), ag = agentsOf(p), pl = p.plan && !p.plan.stale ? p.plan.agents || [] : [];
+    const st = nowState(p), ag = agentsOf(p), pl = globalThis.PuddleLook.plans(p);
     const lims = ag.map(([id]) => { const x = pl.find((a) => (AG()?.planTool(a.agent) || a.agent) === id), v = x ? Math.max(x.five_pct ?? 0, x.week_pct ?? x.month_pct ?? 0) : null, d = v == null ? 0 : Math.max(v ? 8 : 0, Math.min(100, v)) * 3.6;
       return `<span class="sq-lr${v == null ? ' unknown' : ''}" style="--g:conic-gradient(${sevOf(v)} 0 ${d}deg, var(--grid) ${d}deg 360deg)">${AG()?.mark(id, 12) || ''}</span>`; }).join('');
     const days = sums(p), last = days.length - 1, act = st.kind === 'work' ? (CAT[st.ic]?.verb || 'Thinking') : '', fresh = act && lastAct.get(p.user_key) !== act;
@@ -402,23 +310,17 @@ function renderPeople(d) {
   return renderSquares(team);
 }
 
-const FLAG_PATHS = { quiet: '<path d="M13.4 10.4A6.1 6.1 0 0 1 5.6 2.6a6.2 6.2 0 1 0 7.8 7.8z"/>', failures: '<rect x="2.4" y="6.6" width="11.2" height="2.8" rx="1.4" transform="rotate(45 8 8)"/><rect x="2.4" y="6.6" width="11.2" height="2.8" rx="1.4" transform="rotate(-45 8 8)"/>', broken: '<path d="M6.6 2.3a1.6 1.6 0 0 1 2.8 0l5.4 9.6a1.6 1.6 0 0 1-1.4 2.4H2.6a1.6 1.6 0 0 1-1.4-2.4z" opacity=".45"/><rect x="7" y="5" width="2" height="5" rx="1"/><circle cx="8" cy="12" r="1.1"/>', stuck: '<path d="M12.6 6.2A5 5 0 0 0 3.4 6M3.4 9.8a5 5 0 0 0 9.2.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M14 2.6v4.4H9.6z"/><path d="M2 13.4V9h4.4z"/>', hook: '<path d="M10 3.6v5.6a3.6 3.6 0 0 1-7.2 0V8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="10" cy="3" r="2.2"/>', ratelimit: '<path d="M3.5 1.5h9v2.2c0 1.6-1.4 3-3 4.3 1.6 1.3 3 2.7 3 4.3v2.2h-9v-2.2c0-1.6 1.4-3 3-4.3-1.6-1.3-3-2.7-3-4.3z" opacity=".45"/><path d="M5.4 12.8c0-1.1 1.2-2 2.6-2.8 1.4.8 2.6 1.7 2.6 2.8z"/>', auth: '<circle cx="5" cy="8" r="3.6"/><rect x="7.4" y="6.9" width="7.2" height="2.2" rx="1.1"/><rect x="11.6" y="8" width="2.2" height="3.4" rx="1.1"/>', limit: '<path d="M1.5 11.4a6.5 6.5 0 0 1 13 0z" opacity=".45"/><path d="M8 11.2 11.8 5.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="8" cy="11.2" r="1.9"/>', friction: '<path d="M5.6 1.6c1 0 1.7.8 1.7 1.7v3.4l4.3.8c1 .2 1.7 1.2 1.5 2.2l-.6 3.3c-.2.9-.9 1.5-1.8 1.5H6.6c-.6 0-1.1-.3-1.4-.7l-2.9-3.9a1.2 1.2 0 0 1 1.8-1.6l.5.5V3.3c0-.9.7-1.7 1.6-1.7z"/>', rejects: '<circle cx="8" cy="8" r="6.6" opacity=".45"/><rect x="3.6" y="6.8" width="8.8" height="2.4" rx="1.2"/>', context: '<rect x="2" y="6.8" width="12" height="2.4" rx="1.2"/><path d="M8 1.6v3.2M5.9 3 8 5.1 10.1 3M8 14.4v-3.2M5.9 13 8 10.9l2.1 2.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity=".6"/>', heavy: '<path d="M8 1.6 13.6 7.4H10V14H6V7.4H2.4z"/>', version: '<rect x="2" y="2" width="12" height="12" rx="3" opacity=".45"/><path d="M8 4 11.4 7.6H9.2v4H6.8v-4H4.6z"/>' , oldkey: '<circle cx="5" cy="8" r="3.4"/><rect x="7.5" y="6.9" width="7" height="2.2" rx="1.1"/><rect x="11.6" y="8" width="2" height="3.4" rx="1"/>', offline: '<path d="M8 3a7 7 0 0 1 6.6 4.6l-1.9.7A5 5 0 0 0 3.3 8.3l-1.9-.7A7 7 0 0 1 8 3z"/><path d="M8 7a3.4 3.4 0 0 1 3.2 2.3l-1.9.7a1.4 1.4 0 0 0-2.6 0l-1.9-.7A3.4 3.4 0 0 1 8 7z"/><rect x="1.2" y="7" width="13.6" height="1.8" rx=".9" transform="rotate(45 8 8)"/>', app: '<rect x="7" y="1.5" width="2" height="8" rx="1"/><path d="M4.2 6.6l1.4-1.4L8 7.6l2.4-2.4 1.4 1.4L8 10.4z"/><rect x="2" y="12" width="12" height="2.4" rx="1.2"/>', statusline: '<rect x="1.5" y="10.5" width="13" height="3.5" rx="1.75"/><rect x="1.5" y="2" width="13" height="6.5" rx="1.6" opacity=".45"/>', limits: '<path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zm0 2.4a4.1 4.1 0 1 1 0 8.2 4.1 4.1 0 0 1 0-8.2z" opacity=".45"/><path d="M8 1.5A6.5 6.5 0 0 1 14.5 8h-2.4A4.1 4.1 0 0 0 8 3.9z"/>', titles: '<rect x="2" y="3" width="12" height="2.2" rx="1.1"/><rect x="2" y="7" width="8" height="2.2" rx="1.1" opacity=".45"/><rect x="2" y="11" width="10" height="2.2" rx="1.1" opacity=".45"/>', macerrors: '<path d="M8 1.6l7 12.4H1z"/><rect x="7.1" y="5.6" width="1.8" height="4.6" rx=".9" fill="var(--surface, #fff)"/><circle cx="8" cy="12" r="1" fill="var(--surface, #fff)"/>' , subagents: '<circle cx="8" cy="3.6" r="2.4"/><circle cx="3.4" cy="12" r="2.2" opacity=".55"/><circle cx="12.6" cy="12" r="2.2" opacity=".55"/><rect x="7.1" y="5" width="1.8" height="4" rx=".9"/><path d="M8 8.4 4 10.6M8 8.4l4 2.2" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>', longconvos: '<rect x="2" y="2" width="12" height="2.2" rx="1.1"/><rect x="2" y="5.6" width="12" height="2.2" rx="1.1" opacity=".55"/><rect x="2" y="9.2" width="12" height="2.2" rx="1.1" opacity=".55"/><rect x="2" y="12.8" width="7" height="2.2" rx="1.1" opacity=".35"/>' };
-const FLAG_IC = Object.fromEntries(Object.entries(FLAG_PATHS).map(([k, v]) => [k, `<svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">${v}</svg>`]));
-const FLAG_LABEL = { quiet: 'Gone quiet', failures: 'Actions failing', broken: 'Tool broken', stuck: 'Going in circles', hook: 'Hook erroring', ratelimit: 'Rate limited', auth: 'Login refused', limit: 'Plan almost used up', friction: 'Approves by hand a lot', rejects: 'Says no often', context: 'Memory fills up', heavy: 'Token use spiked', version: 'Old Claude Code', subagents: 'Costly sub-agents', longconvos: 'Long conversations', oldkey: 'Activity delayed', offline: 'Puddle offline', app: 'Old Puddle', statusline: 'Status line missing', limits: 'No limit reading', titles: 'Missing titles', macerrors: 'Puddle errors' };
+const { IC: FLAG_IC, LABEL: FLAG_LABEL } = globalThis.PuddleLook;
 function renderAttention(team) {
-  const rank = { warn: 0, info: 1 };
-  const items = team.flatMap((p) => p.flags.map((f) => ({ p, ...f })))
-    .sort((a, b) => (a.acknowledged - b.acknowledged) || rank[a.level] - rank[b.level]);
+  const items = globalThis.PuddleLook.order(team.flatMap((p) => p.flags.map((f) => ({ p, ...f }))));
   const open = items.filter((i) => !i.acknowledged), warn = open.filter((i) => i.level === 'warn').length;
   const hidden = team.reduce((a, p) => a + (p.hiddenFlags?.length || 0), 0);
-  const big = warn || open.length;
-  $('#att-count').innerHTML = big ? `${big}<span class="cr-per">${warn ? `urgent${open.length > warn ? ` · ${open.length} open` : ''}` : 'to look at'}</span>` : `✓<span class="cr-per">all clear</span>`;
+  $('#att-count').innerHTML = globalThis.PuddleLook.head(open.length, warn, items.length);
   const firstName = (p) => esc(displayName(p).split(' ')[0]);
   $('#attention').innerHTML = items.length
     ? items.map((it) => `<li class="att ${it.level}${it.acknowledged ? ' ack' : ''}" data-u="${esc(it.p.user_key)}" data-k="${it.kind}" data-learn="flag:${it.kind}">
         <span class="att-ic" aria-hidden="true">${FLAG_IC[it.kind] || '•'}</span><b>${esc(FLAG_LABEL[it.kind] || it.kind)}</b><span class="att-who">${firstName(it.p)}${it.at ? `<time class="att-when" title="${esc(new Date(it.at).toLocaleString())}">${ago(Math.min(it.at, Date.now() - 60_000))}</time>` : ''}</span>
-        <span class="att-fb">${it.acknowledged ? '<button data-v="undo" title="Undo">✓ noted</button>'
-          : '<button data-v="yes" title="Useful — keep it">✓</button><button data-v="no" title="Not an issue — hide for 14 days">✕</button>'}</span></li>`).join('')
+        <span class="att-fb">${globalThis.PuddleLook.rate(it.acknowledged)}</span></li>`).join('')
     : '';
   $('#attention').closest('.issues')?.classList.toggle('clear', !items.length);
   const fb = D?.team.feedback || [];
@@ -565,10 +467,6 @@ function updatePins(el, list) {
 }
 
 const tzMin = () => -new Date().getTimezoneOffset();
-const resetText = (t) => { if (!t) return ''; const d = new Date(t), now = new Date(); const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return d.toDateString() === now.toDateString() ? `resets ${hm}` : t - now < 7 * 864e5 ? `resets ${d.toLocaleDateString([], { weekday: 'short' })} ${hm}` : `resets ${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}`; };
-const asOf = (t) => { const d = new Date(t); return d.toDateString() === new Date().toDateString() ? `as of ${pad(d.getHours())}:${pad(d.getMinutes())}` : `as of ${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}`; };
-const usedLeft = (v, reset, ts) => (v == null ? '–' : `${Math.round(v)}% used · ${Math.max(0, 100 - Math.round(v))}% left · ${reset ? resetText(reset) : asOf(ts)}`);
 
 
 function renderHealth(h) {
@@ -647,13 +545,21 @@ function fetchView(r, { prefetch = false } = {}) {
   const { from, to } = rangeBounds(r);
   const bq = new URLSearchParams({ from, to });
   const tq = new URLSearchParams({ from, to, tz: tzMin(), parts: 'core', ...(skipped() ? { skip: skipped() } : {}) });
-  let signal;
+  let signal, merged;
   if (!prefetch) { if (viewCtl && viewCtl.range !== k) viewCtl.abort(); viewCtl = new AbortController(); viewCtl.range = k; signal = viewCtl.signal; }
   const opt = { signal, ...(prefetch ? { headers: { 'x-puddle-prefetch': '1' } } : {}) };
   const get = (u) => fetch(api(u), opt).then((x) => { if (x.headers.get('x-puddle-stale')) both.stale = true; if (!prefetch && gone(x.status)) return new Promise(() => {}); return x.ok ? x.json() : Promise.reject(new Error(`view ${x.status}`)); });
-  const b = get('/api/board?' + bq), t = state.demo ? Promise.all([get('/api/team?' + tq), get('/api/cards/lines?' + tq).catch(() => null)]).then(([x, l]) => (l?.codeLines ? { ...x, codeLines: l.codeLines } : x)) : PuddleCards.load(get, PuddleCards.TEAM, tq).then((rs) => PuddleCards.merge(rs)), both = Object.assign(Promise.all([b, t]), { team: t, boardIn: false, stale: false });
+  const b = get('/api/board?' + bq), t = state.demo ? Promise.all([get('/api/team?' + tq), get('/api/cards/lines?' + tq).catch(() => null)]).then(([x, l]) => (l?.codeLines ? { ...x, codeLines: l.codeLines } : x)) : PuddleCards.load(get, PuddleCards.TEAM, tq, prefetch ? null : { live: () => viewCtl?.signal === signal && PuddleWhen.key(state.range) === k, got: (rs) => lateCard(Object.assign(merged, PuddleCards.merge(rs))) }).then((rs) => (merged = PuddleCards.merge(rs))), both = Object.assign(Promise.all([b, t]), { team: t, boardIn: false, stale: false });
   b.then(() => { both.boardIn = true; }, () => {});
   return both;
+}
+function lateCard(team) {
+  if (loading || !D || shownKey !== viewKey()) return;
+  D = { board: D.board, team: { ...team, ...cards.data() } };
+  people = team.people.map((u) => ({ ...u, last_active: u.lastActive }));
+  applied.clear(); addCounts(liveBuf);
+  if (D.board) remember(shownKey, { board: D.board, team });
+  render();
 }
 function prefetch(r) {
   const k = PuddleWhen.key(r);
@@ -890,9 +796,6 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (menu
 $('#status').onclick = () => { $('#hs-now').textContent = $('#status').title; $('#health-sheet').showModal(); };
 for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => act(b.dataset.act);
 
-function fromHere() {
-  const t = document.title.includes(' · ') ? document.title.split(' · ')[0] : null;
-  return globalThis.PuddleBar?.from(state.demo ? 'the demo team' : globalThis.PuddleBar?.teamName(TEAM) || t || 'the team') || ''; }
 const post = (url, body) => fetch(api(url), { method: 'POST', headers: { 'content-type': 'application/json', 'x-claude-usage': '1' }, body: JSON.stringify(body || {}) })
   .then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }));
 function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3200); }

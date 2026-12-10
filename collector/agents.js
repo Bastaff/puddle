@@ -1,3 +1,4 @@
+import './public/fmt.js';
 import './public/agents.js';
 
 export const Agents = globalThis.PuddleAgents;

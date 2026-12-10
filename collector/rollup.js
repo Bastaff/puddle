@@ -1,5 +1,5 @@
 import { workSchema, refreshWork, fillWork } from './worktable.js';
-import { fastSchema, unmarkSession, unmarkUser, pqSession, pqUser, pfRefresh, promptIdsOf } from './fast.js';
+import { fastSchema, unmarkSessionRun, unmarkUser, pqSessionRun, pqUser, pfRefresh, promptIdsOf } from './fast.js';
 
 export const QUARTER = 900_000;
 export const ROLLUP_VERSION = 4;
@@ -135,21 +135,38 @@ export function touchedKeys(rows) {
   return [...keys.values()];
 }
 
+const RUN_JOIN = 4 * QUARTER;
+export function bucketRuns(keys) {
+  const by = new Map();
+  for (const k of keys) if (k.session_id != null) (by.get(k.session_id) || by.set(k.session_id, []).get(k.session_id)).push(k.bucket);
+  const out = [];
+  for (const [sid, list] of by) {
+    let run = null;
+    for (const b of [...new Set(list)].sort((x, y) => x - y)) {
+      if (run && b - run.to <= RUN_JOIN) run.to = b + QUARTER; else out.push(run = { sid, from: b, to: b + QUARTER });
+    }
+  }
+  return out;
+}
+
 export async function refreshRollup(S, keys) {
+  for (const r of bucketRuns(keys)) {
+    const at = [r.sid, r.from, r.to];
+    await S.run(`DELETE FROM event_rollup WHERE session_id = ? AND bucket >= ? AND bucket < ?`, at);
+    await S.run(insertGrouped(S, `e.session_id = ? AND e.ts >= ? AND e.ts < ?`), at);
+    await unmarkSessionRun(S, ...at);
+    await pqSessionRun(S, ...at);
+    const was = await promptIdsOf(S, `session_id = ? AND bucket >= ? AND bucket < ?`, at);
+    await S.run(`DELETE FROM prompt_rollup WHERE session_id = ? AND bucket >= ? AND bucket < ?`, at);
+    await S.run(insertPrompts(S, `e.session_id = ? AND e.ts >= ? AND e.ts < ?`), at);
+    await pfRefresh(S, [...was, ...await promptIdsOf(S, `session_id = ? AND bucket >= ? AND bucket < ?`, at)]);
+    await S.run(`DELETE FROM task_rollup WHERE session_id = ? AND bucket >= ? AND bucket < ?`, at);
+    await S.run(insertTasks(S, `e.session_id = ? AND e.ts >= ? AND e.ts < ?`), at);
+  }
   for (const k of keys) {
     const at = [k.bucket, k.bucket + QUARTER];
-    if (k.session_id != null) {
-      await S.run(`DELETE FROM event_rollup WHERE session_id = ? AND bucket = ?`, [k.session_id, k.bucket]);
-      await S.run(insertGrouped(S, `e.session_id = ? AND e.ts >= ? AND e.ts < ?`), [k.session_id, ...at]);
-      await unmarkSession(S, k.session_id, k.bucket);
-      await pqSession(S, k.session_id, k.bucket);
-      const was = await promptIdsOf(S, `session_id = ? AND bucket = ?`, [k.session_id, k.bucket]);
-      await S.run(`DELETE FROM prompt_rollup WHERE session_id = ? AND bucket = ?`, [k.session_id, k.bucket]);
-      await S.run(insertPrompts(S, `e.session_id = ? AND e.ts >= ? AND e.ts < ?`), [k.session_id, ...at]);
-      await pfRefresh(S, [...was, ...await promptIdsOf(S, `session_id = ? AND bucket = ?`, [k.session_id, k.bucket])]);
-      await S.run(`DELETE FROM task_rollup WHERE session_id = ? AND bucket = ?`, [k.session_id, k.bucket]);
-      await S.run(insertTasks(S, `e.session_id = ? AND e.ts >= ? AND e.ts < ?`), [k.session_id, ...at]);
-    } else {
+    if (k.session_id != null) continue;
+    {
       await S.run(`DELETE FROM event_rollup WHERE session_id IS NULL AND user_key IS NOT DISTINCT FROM ? AND bucket = ?`, [k.user_key, k.bucket]);
       await S.run(insertGrouped(S, `e.session_id IS NULL AND e.user_key IS NOT DISTINCT FROM ? AND e.ts >= ? AND e.ts < ?`), [k.user_key, ...at]);
       await unmarkUser(S, k.user_key, k.bucket, k.bucket + QUARTER);
@@ -176,7 +193,12 @@ export function sqliteRollup(db, S) {
   const delT = db.prepare(`DELETE FROM task_rollup WHERE session_id = ? AND bucket = ?`), insT = db.prepare(insertTasks(S, `e.session_id = ? AND e.ts >= ? AND e.ts < ?`));
   const delTNull = db.prepare(`DELETE FROM task_rollup WHERE session_id IS NULL AND user_key IS ? AND bucket = ?`), insTNull = db.prepare(insertTasks(S, `e.session_id IS NULL AND e.user_key IS ? AND e.ts >= ? AND e.ts < ?`));
   const delPNull = db.prepare(`DELETE FROM prompt_rollup WHERE session_id IS NULL AND user_key IS ? AND bucket = ?`), insPNull = db.prepare(insertPrompts(S, `e.session_id IS NULL AND e.user_key IS ? AND e.ts >= ? AND e.ts < ?`));
+  const delW = ['event_rollup', 'prompt_rollup', 'task_rollup'].map((t) => db.prepare(`DELETE FROM ${t} WHERE bucket >= ? AND bucket < ?`));
+  const insW = [insertGrouped, insertPrompts, insertTasks].map((f) => db.prepare(f(S, 'e.ts >= ? AND e.ts < ?')));
+  const delRuns = db.prepare(`DELETE FROM active_run WHERE session_id = ?`), insRuns = db.prepare(insertRuns(S, 'e.session_id = ?'));
   return {
+    window(from, to) { for (const d of delW) d.run(from, to); for (const i of insW) i.run(from, to); },
+    runs(sids) { for (const sid of sids) { delRuns.run(sid); insRuns.run(sid); } },
     before: (dedupe) => (dedupe == null ? null : old.get(dedupe) ?? null),
     refresh(keys) {
       for (const [sid, since] of tailsOf(keys)) {

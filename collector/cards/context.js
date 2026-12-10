@@ -16,7 +16,7 @@ export default {
       const peaks = list.map(peakOf).filter((x) => x > 0).sort((a, b) => a - b);
       const fullAt = Math.max(0, ...list.filter((r) => peakOf(r) >= 0.9).map((r) => Math.min(Date.now(), num(r.last) + 900_000))) || null;
       if (!peaks.length) return { context: null };
-      return { context: { typical: Math.round(peaks[Math.floor((peaks.length - 1) / 2)] * 100), max: Math.round(peaks.at(-1) * 100), full: peaks.filter((x) => x >= 0.9).length, fullAt, sessions: peaks.length } };
+      return { context: { typical: Math.round(peaks[Math.floor((peaks.length - 1) / 2)] * 100), max: Math.round(peaks.at(-1) * 100), full: peaks.filter((x) => x >= 0.9).length, fullAt, sessions: new Set(list.filter((r) => peakOf(r) > 0).map((r) => r.session_id)).size } };
     }) };
   },
 };

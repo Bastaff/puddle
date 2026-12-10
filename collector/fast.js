@@ -59,6 +59,11 @@ export async function pqSession(T, sessionId, bucket) {
   await T.run(`DELETE FROM person_quarter WHERE bucket = ? AND user_key ${OF_SESSION}`, [bucket, sessionId, bucket]);
   await T.run(pqInsert(`r.bucket = ? AND r.user_key ${OF_SESSION}`), [bucket, sessionId, bucket]);
 }
+const OF_SESSION_RUN = `IN (SELECT DISTINCT user_key FROM event_rollup WHERE session_id = ? AND bucket >= ? AND bucket < ?)`;
+export async function pqSessionRun(T, sessionId, from, to) {
+  await T.run(`DELETE FROM person_quarter WHERE bucket >= ? AND bucket < ? AND user_key ${OF_SESSION_RUN}`, [from, to, sessionId, from, to]);
+  await T.run(pqInsert(`r.bucket >= ? AND r.bucket < ? AND r.user_key ${OF_SESSION_RUN}`), [from, to, sessionId, from, to]);
+}
 export async function pqUser(T, user, from, to) {
   if (user == null) return;
   await T.run(`DELETE FROM person_quarter WHERE user_key = ? AND bucket >= ? AND bucket < ?`, [user, from, to]);
@@ -152,6 +157,8 @@ export async function buildDay(T, user, day) {
 
 export const unmarkSession = (T, sessionId, bucket) => T.run(`DELETE FROM event_day_done WHERE day = ? AND user_key IN (SELECT DISTINCT user_key FROM event_rollup WHERE session_id = ? AND bucket = ?)`,
   [bucket - (bucket % DAY), sessionId, bucket]);
+export const unmarkSessionRun = (T, sessionId, from, to) => T.run(`DELETE FROM event_day_done WHERE day >= ? AND day < ? AND user_key IN (SELECT DISTINCT user_key FROM event_rollup WHERE session_id = ? AND bucket >= ? AND bucket < ?)`,
+  [from - (from % DAY), to, sessionId, from, to]);
 export const unmarkUser = (T, user, from, to) => T.run(`DELETE FROM event_day_done WHERE user_key IS NOT DISTINCT FROM ? AND day >= ? AND day < ?`, [user, from - (from % DAY), to]);
 
 export async function doneDays(S, members, from, to) {

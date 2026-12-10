@@ -6,11 +6,13 @@ import path from 'node:path';
 import { openDb } from '../collector/db.js';
 import { eventRow } from '../collector/otlp.js';
 import { meThread } from '../companion/me-thread.js';
+import { makeCardKeeper } from '../collector/cards/mac.js';
+import { DatabaseSync } from 'node:sqlite';
 
-test('Me is counted on its own thread, with project names, and comes back whole', async () => {
+test('Me\'s cards are read on their own thread, with project names', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-me-thread-'));
   const store = openDb(path.join(dir, 'personal.db'));
-  const me = meThread({ file: path.join(dir, 'personal.db') });
+  const me = meThread({ file: path.join(dir, 'personal.db') }), db = new DatabaseSync(path.join(dir, 'personal.db'));
   try {
     const t = Date.now() - 3600_000, who = { 'user.account_uuid': 'u1', 'session.id': 's1' };
     store.insertEvents([
@@ -20,10 +22,13 @@ test('Me is counted on its own thread, with project names, and comes back whole'
       eventRow('code_lines', t + 9500, { ...who, added: 12, removed: 3 }),
     ]);
     const sp = new URLSearchParams({ from: String(t - 864e5), to: String(Date.now() + 864e5), tz: '0' });
-    const r = await me.ask({ kind: 'person', search: sp.toString(), tz: 0, projects: { s1: 'puddle' } });
-    assert.ok(r?.person, 'a person answer');
-    assert.equal(r.codeLines?.[0]?.name, 'puddle', 'lines are filed under the project name');
-    assert.ok(r.work, 'the kinds of work are counted too');
-    for (const kind of ['today', 'highlights', 'rhythm']) assert.ok(await me.ask({ kind, tz: 0, version: 1 }), kind);
-  } finally { me.close(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+    assert.deepEqual(await me.ask({ kind: 'card', name: 'lines', search: sp.toString(), tz: 0 }), { building: true }, 'until the tables are built, a card says so');
+    const keeper = makeCardKeeper(db);
+    await keeper.catchUp(); await keeper.drain();
+    const lines = await me.ask({ kind: 'card', name: 'lines', search: sp.toString(), tz: 0, projects: { s1: 'puddle' } });
+    assert.equal(lines.codeLines?.[0]?.name, 'puddle', 'lines are filed under the project name');
+    const totals = await me.ask({ kind: 'card', name: 'totals', search: sp.toString(), tz: 0 });
+    assert.equal(totals.people[0].prompts, 1, 'the one prompt is counted');
+    assert.ok((await me.ask({ kind: 'today', tz: 0 })).byHour.length === 24, 'today comes back from the same thread');
+  } finally { me.close(); db.close(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -5,8 +5,8 @@ import path from 'node:path';
 import { estimateCost } from './pricing.js';
 import zlib from 'node:zlib';
 import { makeFollower } from './lines.js';
-import { parseRollout } from './codex-backfill.js';
-import { parseAntigravityTranscript, antigravityConversations, antigravityOwner } from './antigravity-backfill.js';
+import { parseRollout, watchCodexUnseen } from './codex-backfill.js';
+import { parseAntigravityTranscript, antigravityConversations, antigravityOwner, watchAntigravityUnseen } from './antigravity-backfill.js';
 import { canonicalClient } from './agents.js';
 import { commandKind, fileExt } from './kinds.js';
 
@@ -58,54 +58,133 @@ const textOf = (content) => {
   return parts.length ? parts.join('') : null;
 };
 
+const SOURCES = { human: 'typed', 'task-notification': 'notification', task_notification: 'notification', peer: 'peer', coordinator: 'coordinator', sdk: 'sdk', scheduled: 'scheduled', host_synthetic: 'host' };
+const sourceOf = (r) => SOURCES[r.origin?.kind] || SOURCES[r.turnOrigin] || (r.origin?.kind || r.turnOrigin ? 'other' : null);
+const word = (v) => (typeof v === 'string' && /^[\w:./@-]{1,60}$/.test(v) ? v : null);
+const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
+const INTERRUPT = /^\[Request interrupted by user( for tool use)?\]/;
+const COMMAND = /^\s*<command-(name|message)>/;
+const bgId = (r) => { const id = r.toolUseResult?.backgroundTaskId; return typeof id === 'string' && id.length <= 80 ? id : null; };
+const fp = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 16);
+
+const KNOWN_TYPES = new Set(['agent-name', 'api-request', 'api-request-blob', 'api-request-shape', 'artifact-autoreact-ledger', 'artifact-comment-monitor', 'assistant', 'atis-latch', 'attachment', 'cost-state', 'custom-title', 'denial-counts', 'file-history-delta', 'file-history-snapshot', 'frame-link', 'isolation-latch', 'last-prompt', 'mode', 'queue-operation', 'relocated', 'system', 'tools-used', 'user', 'summary']);
+const KNOWN_SUBTYPES = new Set(['api_error', 'compact_boundary', 'informational', 'local_command', 'model_refusal_no_fallback', 'stop_hook_summary']);
+const KNOWN_KEYS = new Set(['account', 'accountUuid', 'advisorModel', 'agentId', 'agentName', 'apiBlockIndex', 'apiError', 'apiErrorParams', 'apiErrorStatus', 'apiErrorType', 'apiRefusalCategory', 'apiRefusalExplanation', 'artifactCount', 'artifacts', 'atis', 'attachment', 'attributionAgent', 'attributionMcpServer', 'attributionMcpTool', 'attributionPlugin', 'attributionSkill', 'backup', 'base', 'cacheControl', 'classifierBoundary', 'clientPlatform', 'commandOutcome', 'commandRun', 'commandUuid', 'compactMetadata', 'consecutive', 'content', 'customTitle', 'cwd', 'deliveryId', 'echoWireToolInputs', 'effort', 'entrypoint', 'error', 'failedHookErrorIndexes', 'failedResponseHadNoToolCall', 'frameUrl', 'gitBranch', 'hasOutput', 'hasUnknownModelCost', 'hash', 'holdsPersonsWords', 'hookAdditionalContext', 'hookCount', 'hookErrors', 'hookInfos', 'id', 'imagePasteIds', 'isAbortedMidStream', 'isApiErrorMessage', 'isCompactSummary', 'isMeta', 'isSidechain', 'isSnapshotUpdate', 'isVisibleInTranscriptOnly', 'keep', 'lastPrompt', 'leafUuid', 'level', 'logicalParentUuid', 'madeBy', 'maxRetries', 'mcpCallNotReadOnly', 'mcpMeta', 'message', 'messageId', 'mode', 'modelUsage', 'namesPlanFile', 'operation', 'origin', 'originalModel', 'params', 'parentUuid', 'path', 'perTurnEffort', 'permissionDecision', 'permissionMode', 'preventedContinuation', 'promptCacheRequested', 'promptId', 'promptSource', 'querySource', 'queueSkipAttachments', 'queueSkipSlashCommands', 'queueTranscriptOnly', 'quotaLimits', 'reason', 'refusedMessageId', 'refusedUserMessageUuid', 'relocatedCwd', 'rendered', 'renderedBesideToolResult', 'renderedInHumanTurn', 'renderedRole', 'requestDigest', 'requestId', 'requestRef', 'requestedModel', 'retryAttempt', 'retryInMs', 'rowSource', 'sandboxed', 'sentAtMs', 'serverClassifierContext', 'serverClassifierRequest', 'sessionId', 'shape', 'shapeHash', 'side', 'slug', 'snapshot', 'snapshotMessageId', 'source', 'sourceToolAssistantUUID', 'sourceToolUseID', 'startTime', 'staysIfReplyIsCut', 'stopReason', 'streamCutCause', 'subtype', 'summarizedTurnPromptUuids', 'tag', 'tail', 'thinkingDisplay', 'thinkingDurationMs', 'thread', 'timestamp', 'title', 'toolDenialBeforeRun', 'toolDenialKind', 'toolDenialUnanswered', 'toolEndsTurn', 'toolInputStreamMs', 'toolResultFileRefusal', 'toolResultRemedy', 'toolResultScreened', 'toolUseID', 'toolUseResult', 'tools', 'total', 'totalAPIDuration', 'totalAPIDurationWithoutRetries', 'totalCostUSD', 'totalDuration', 'totalLinesAdded', 'totalLinesRemoved', 'totalToolDuration', 'trackingPath', 'turnAttributionKey', 'turnCompanion', 'turnOrigin', 'turnPosition', 'turnPromptId', 'type', 'userType', 'uuid', 'v', 'version', 'wakeupSource', 'wakeupText', 'wireIngestContext', 'wireToolInputs', 'summary']);
+const unseen = new Map();
+export const noteUnseen = (what) => { if (typeof what !== 'string' || !/^[\w :./@-]{1,80}$/.test(what)) return; if (unseen.has(what)) unseen.set(what, unseen.get(what) + 1); else if (unseen.size < 100) unseen.set(what, 1); };
+watchCodexUnseen((w) => noteUnseen(w));
+watchAntigravityUnseen((w) => noteUnseen(w));
+export const unseenNames = () => Object.fromEntries([...unseen].sort((a, b) => b[1] - a[1]).slice(0, 30));
+const inspect = (r) => {
+  if (!KNOWN_TYPES.has(r.type)) noteUnseen(`claude type ${r.type}`);
+  else if (r.type === 'system' && r.subtype && !KNOWN_SUBTYPES.has(r.subtype)) noteUnseen(`claude system ${r.subtype}`);
+  for (const k of Object.keys(r)) if (!KNOWN_KEYS.has(k)) noteUnseen(`claude key ${k}`);
+  if (r.origin?.kind && !SOURCES[r.origin.kind]) noteUnseen(`claude origin ${r.origin.kind}`);
+};
+
 export function makeTranscriptParser() {
   const reqs = new Map(), uses = new Map(), results = [], prompts = new Map(), meta = new Map(), lines = [];
   const lastTotals = new Map(); let lastTs = 0, costN = 0;
   const current = new Map(), limits = [];
+  const interrupts = [], retries = [], totals = new Map(), bgDone = new Map(), modes = new Map(), queued = new Map();
   function feed(text) {
-    const changed = { reqs: new Set(), results: [], prompts: new Set(), lines: [] };
+    const changed = { reqs: new Set(), results: [], prompts: new Set(), lines: [], interrupts: [], retries: [], totals: new Set(), bgDone: [] };
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       let r; try { r = JSON.parse(line); } catch { continue; }
+      if (r && typeof r === 'object') inspect(r);
       if (r.type === 'cost-state' && r.sessionId) {
         const n = costN++, a = Number(r.totalLinesAdded) || 0, d = Number(r.totalLinesRemoved) || 0, prev = lastTotals.get(r.sessionId);
         const da = prev && a >= prev.a ? a - prev.a : a, dd = prev && d >= prev.d ? d - prev.d : d;
         lastTotals.set(r.sessionId, { a, d });
         if ((da || dd) && (lastTs || r.startTime)) { const l = { key: `cl:${r.sessionId}:${n}`, ts: lastTs || Number(r.startTime), session_id: r.sessionId, added: da, removed: dd }; lines.push(l); changed.lines.push(l); }
+        const start = num(r.startTime);
+        if (start != null && (lastTs || start)) {
+          const key = `st:${r.sessionId}:${start}`;
+          totals.set(key, { key, ts: lastTs || start, session_id: r.sessionId, total_ms: num(r.totalDuration), api_ms: num(r.totalAPIDuration), api_ms_no_retry: num(r.totalAPIDurationWithoutRetries),
+            tool_ms: num(r.totalToolDuration), cost: num(r.totalCostUSD) });
+          changed.totals.add(key);
+        }
+        continue;
+      }
+      if (r.type === 'queue-operation' && r.sessionId) {
+        const t = Date.parse(r.timestamp), c = typeof r.content === 'string' ? r.content : null;
+        if (r.operation === 'enqueue' && t && c) { const k = r.sessionId + '\0' + fp(c); if (!queued.has(k)) queued.set(k, t); }
         continue;
       }
       const ts = Date.parse(r.timestamp);
       if (!ts || !r.sessionId) continue;
+      const before = lastTs;
       lastTs = ts;
+      if (r.type === 'user' && word(r.permissionMode)) modes.set(r.sessionId, r.permissionMode);
+      if (r.type === 'system' && r.subtype === 'api_error' && r.uuid) {
+        const x = { key: `ar:${r.uuid}`, ts, session_id: r.sessionId, status: num(r.error?.status ?? r.apiErrorStatus), attempt: num(r.retryAttempt), wait_ms: num(r.retryInMs), max: num(r.maxRetries) };
+        retries.push(x); changed.retries.push(x);
+      }
       if (r.isApiErrorMessage && (r.apiError === 'usage_limit_reached' || r.error === 'rate_limit')) {
         const q = r.quotaLimits || r.apiErrorParams?.rate_limit_info || {}, kind = String(q.rateLimitType || ''), reset = Number(q.resetsAt);
         if (kind === 'five_hour' || kind === 'seven_day') limits.push({ ts, kind, resets: reset ? reset * (reset < 1e12 ? 1000 : 1) : null });
       }
-      if (!meta.has(r.sessionId) || r.version) meta.set(r.sessionId, { entrypoint: r.entrypoint || null, version: r.version || null });
+      if (!meta.has(r.sessionId) || r.version) { const was = meta.get(r.sessionId); meta.set(r.sessionId, { entrypoint: r.entrypoint || was?.entrypoint || null, version: r.version || was?.version || null }); }
+      const ahead = r.type === 'attachment' && r.attachment?.type === 'queued_command' && r.attachment.commandMode === 'prompt' && r.attachment.origin?.kind === 'human' ? r.attachment : null;
+      if (ahead && typeof ahead.prompt === 'string' && word(r.uuid) && !r.isSidechain) {
+        if (!prompts.has(r.uuid)) {
+          const at = Date.parse(ahead.timestamp);
+          prompts.set(r.uuid, { ts, length: ahead.prompt.length, session_id: r.sessionId, source: SOURCES.human, subkind: null, mode: modes.get(r.sessionId) || null,
+            queued_ms: at && at < ts && ts - at < 86400_000 ? ts - at : null, images: null, queued: 1 });
+          changed.prompts.add(r.uuid);
+        }
+        continue;
+      }
       const m = r.message;
       if (r.type === 'assistant' && m && r.requestId && m.usage && m.model && m.model !== '<synthetic>') {
         const prev = reqs.get(r.requestId);
         reqs.set(r.requestId, { ts: prev ? Math.min(prev.ts, ts) : ts, model: m.model, usage: m.usage, session_id: r.sessionId, prompt_id: r.promptId || prev?.prompt_id || current.get(r.sessionId) || null,
-          effort: r.effort || prev?.effort || null, agent: r.isSidechain && r.agentId ? String(r.agentId) : prev?.agent || null });
+          effort: r.effort || prev?.effort || null, agent: r.isSidechain && r.agentId ? String(r.agentId) : prev?.agent || null,
+          start: prev ? prev.start : before && before <= ts ? before : null, end: Math.max(prev?.end || 0, ts),
+          thinking_ms: (prev?.thinking_ms || 0) + (num(r.thinkingDurationMs) || 0) || null, stop_reason: word(m.stop_reason) || prev?.stop_reason || null,
+          aborted: r.isAbortedMidStream === true || prev?.aborted || null, requested_model: word(r.requestedModel) || prev?.requested_model || null,
+          skill: word(r.attributionSkill) || prev?.skill || null, plugin: word(r.attributionPlugin) || prev?.plugin || null, mcp: word(r.attributionMcpServer) || prev?.mcp || null });
         changed.reqs.add(r.requestId);
-        for (const b of Array.isArray(m.content) ? m.content : []) if (b?.type === 'tool_use') uses.set(b.id, { name: b.name, ts, session_id: r.sessionId, ...labels(b.name, b.input) });
+        const stream = num(r.toolInputStreamMs);
+        for (const b of Array.isArray(m.content) ? m.content : []) if (b?.type === 'tool_use') uses.set(b.id, { name: b.name, ts, session_id: r.sessionId, ...labels(b.name, b.input),
+          background: b.input?.run_in_background === true || null, input_stream_ms: stream });
       } else if (r.type === 'user' && m) {
+        const t = textOf(m.content);
+        if (t != null && INTERRUPT.test(t)) {
+          const x = { key: `in:${r.uuid || r.sessionId + ':' + ts}`, ts, session_id: r.sessionId, prompt_id: r.promptId || current.get(r.sessionId) || null, during_tool: t.includes('for tool use') };
+          interrupts.push(x); changed.interrupts.push(x);
+          continue;
+        }
+        if (r.origin?.kind === 'task-notification' && t) {
+          const id = t.match(/<task-id>([^<]{1,80})<\/task-id>/)?.[1];
+          if (id && !bgDone.has(id)) { bgDone.set(id, ts); changed.bgDone.push(id); }
+        }
         if (r.promptId && !r.isMeta && !r.isCompactSummary) current.set(r.sessionId, r.promptId);
         if (Array.isArray(m.content) && m.content.some((b) => b?.type === 'tool_result')) {
           for (const b of m.content) {
             if (b?.type !== 'tool_result') continue;
-            const x = { id: b.tool_use_id, is_error: !!b.is_error, ts, session_id: r.sessionId, decision: r.permissionDecision || null, prompt_id: r.promptId || null };
+            const u = r.toolUseResult && typeof r.toolUseResult === 'object' ? r.toolUseResult : {};
+            const x = { id: b.tool_use_id, is_error: !!b.is_error, ts, session_id: r.sessionId, decision: r.permissionDecision || null, prompt_id: r.promptId || null,
+              interrupted: u.interrupted === true || null, denial: word(r.toolDenialKind), sandboxed: typeof r.sandboxed === 'boolean' ? r.sandboxed : null,
+              tool_ms: num(u.durationMs ?? u.totalDurationMs), bg: bgId(r) };
             results.push(x); changed.results.push(x);
           }
         } else if (r.promptId && !r.isMeta && !r.isCompactSummary && !prompts.has(r.promptId)) {
-          const t = textOf(m.content);
-          if (t != null) { prompts.set(r.promptId, { ts, length: t.length, session_id: r.sessionId }); changed.prompts.add(r.promptId); }
+          if (t != null) {
+            const q = queued.get(r.sessionId + '\0' + fp(t)); if (q != null) queued.delete(r.sessionId + '\0' + fp(t));
+            const sent = num(r.sentAtMs);
+            const at = Math.min(...[q, sent].filter((v) => v != null && v <= ts && ts - v < 86400_000), ts);
+            prompts.set(r.promptId, { ts, length: t.length, session_id: r.sessionId, source: sourceOf(r), subkind: word(r.origin?.subkind), mode: modes.get(r.sessionId) || null,
+              queued_ms: at < ts ? ts - at : null, images: Array.isArray(m.content) ? m.content.filter((b) => b?.type === 'image').length || null : null, command: COMMAND.test(t) ? 1 : null });
+            changed.prompts.add(r.promptId);
+          }
         }
       }
     }
     return changed;
   }
-  return { feed, reqs, uses, results, prompts, meta, lines, limits };
+  return { feed, reqs, uses, results, prompts, meta, lines, limits, interrupts, retries, totals, bgDone };
 }
 
 export function parseTranscript(text) {
@@ -113,7 +192,7 @@ export function parseTranscript(text) {
   return p;
 }
 
-export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
+export function makeBackfill(db, { home, notify, log, progress = () => {}, chunk }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS backfill_files (path TEXT PRIMARY KEY, size INTEGER, mtime_ms REAL);
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -122,6 +201,7 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
   const getMeta = (k) => db.prepare('SELECT value FROM meta WHERE key = ?').get(k)?.value ?? null;
   const setMeta = (k, v) => db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, String(v));
 
+  const differs = (cols) => cols.map((c) => `events.${c} IS NOT excluded.${c}`).join(' OR ');
   const ins = db.prepare(`
     INSERT INTO events (dedupe, ts, name, user_key, session_id, prompt_id, tool_name, success, duration_ms, model,
       input_tokens, output_tokens, cache_read, cache_creation, cost_usd, prompt_length, decision, error, attrs_json, source)
@@ -131,7 +211,8 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
       cache_read = excluded.cache_read, cache_creation = excluded.cache_creation, cost_usd = excluded.cost_usd,
       success = excluded.success, prompt_length = excluded.prompt_length, decision = excluded.decision, attrs_json = excluded.attrs_json,
       prompt_id = COALESCE(excluded.prompt_id, events.prompt_id)
-    WHERE events.source = 'transcript'`);
+    WHERE events.source = 'transcript' AND (${differs(['ts', 'model', 'input_tokens', 'output_tokens', 'cache_read', 'cache_creation', 'cost_usd', 'success', 'prompt_length', 'decision', 'attrs_json'])}
+      OR events.prompt_id IS NOT COALESCE(excluded.prompt_id, events.prompt_id))`);
   const insCodex = db.prepare(`
     INSERT INTO events (dedupe, ts, name, user_key, session_id, prompt_id, tool_name, success, duration_ms, model,
       input_tokens, output_tokens, cache_read, cache_creation, cost_usd, prompt_length, decision, error, attrs_json, source, agent)
@@ -139,12 +220,41 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
     ON CONFLICT(dedupe) DO UPDATE SET
       ts = excluded.ts, model = excluded.model, input_tokens = excluded.input_tokens, output_tokens = excluded.output_tokens,
       cache_read = excluded.cache_read, cache_creation = excluded.cache_creation, cost_usd = COALESCE(excluded.cost_usd, events.cost_usd),
-      success = excluded.success, prompt_length = excluded.prompt_length, attrs_json = excluded.attrs_json, agent = excluded.agent
-    WHERE events.source = 'transcript'`);
-  const label = db.prepare("UPDATE events SET attrs_json = json_set(COALESCE(attrs_json, '{}'), '$.cmd_kind', ?, '$.ext', ?) WHERE dedupe = ?");
-  const timed = db.prepare("UPDATE events SET duration_ms = ? WHERE dedupe = ? AND source = 'transcript'");
+      success = excluded.success, prompt_length = excluded.prompt_length, attrs_json = excluded.attrs_json, agent = excluded.agent,
+      prompt_id = COALESCE(excluded.prompt_id, events.prompt_id)
+    WHERE events.source = 'transcript' AND (${differs(['ts', 'model', 'input_tokens', 'output_tokens', 'cache_read', 'cache_creation', 'success', 'prompt_length', 'attrs_json', 'agent'])}
+      OR events.cost_usd IS NOT COALESCE(excluded.cost_usd, events.cost_usd) OR events.prompt_id IS NOT COALESCE(excluded.prompt_id, events.prompt_id))`);
+  const labelRow = db.prepare("UPDATE events SET attrs_json = json_set(COALESCE(attrs_json, '{}'), '$.cmd_kind', ?, '$.ext', ?) WHERE dedupe = ? AND (json_extract(attrs_json, '$.cmd_kind') IS NOT ? OR json_extract(attrs_json, '$.ext') IS NOT ?)");
+  const label = { run: (kind, ext, key) => labelRow.run(kind, ext, key, kind, ext) };
+  const timedRow = db.prepare("UPDATE events SET duration_ms = ? WHERE dedupe = ? AND source = 'transcript' AND duration_ms IS NOT ?");
+  db.exec('CREATE TABLE IF NOT EXISTS mirror_again (id INTEGER PRIMARY KEY AUTOINCREMENT, dedupe TEXT NOT NULL)');
+  const patch = db.prepare("UPDATE events SET attrs_json = json_patch(?, COALESCE(attrs_json, '{}')) WHERE dedupe = ? AND source <> 'transcript' AND json_patch(?, COALESCE(attrs_json, '{}')) <> COALESCE(attrs_json, '{}')");
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'mirror_again_dedupe'").get()) {
+    db.exec('DELETE FROM mirror_again WHERE id NOT IN (SELECT MAX(id) FROM mirror_again GROUP BY dedupe); CREATE UNIQUE INDEX IF NOT EXISTS mirror_again_dedupe ON mirror_again (dedupe)');
+  }
+  const sent = () => { try { const m = JSON.parse(fs.readFileSync(path.join(home, 'mirror.json'), 'utf8')); return { last: Number(m.last) || 0, redo: Number(m.redo) || 0 }; } catch { return { last: 0, redo: 0 }; } };
+  { const m = sent(); db.prepare('DELETE FROM mirror_again WHERE id <= ? OR NOT EXISTS (SELECT 1 FROM events e WHERE e.dedupe = mirror_again.dedupe AND e.id <= ?)').run(m.redo, m.last); }
+  const againRow = db.prepare('INSERT OR REPLACE INTO mirror_again (dedupe) SELECT dedupe FROM events WHERE dedupe = ? AND id <= ?');
+  let sentTo = 0;
+  const again = { run: (key) => { if (sentTo) againRow.run(key, sentTo); } };
+  db.exec('DELETE FROM mirror_again WHERE id < (SELECT MAX(id) - 200000 FROM mirror_again)');
+  db.exec('CREATE TABLE IF NOT EXISTS mirror_gone (id INTEGER PRIMARY KEY AUTOINCREMENT, dedupe TEXT NOT NULL, session_id TEXT, ts INTEGER)');
+  db.exec('DELETE FROM mirror_gone WHERE id < (SELECT MAX(id) - 200000 FROM mirror_gone)');
+  const dropRow = db.prepare("DELETE FROM events WHERE dedupe = ? AND source = 'transcript' RETURNING dedupe, session_id, ts");
+  const gone = db.prepare('INSERT INTO mirror_gone (dedupe, session_id, ts) VALUES (?, ?, ?)');
+  const forget = (key) => { for (const r of dropRow.all(key)) gone.run(r.dedupe, r.session_id, r.ts); };
+  if (getMeta('resent_thinking') !== '1') {
+    db.prepare("INSERT OR REPLACE INTO mirror_again (dedupe) SELECT dedupe FROM events WHERE id <= ? AND (json_extract(attrs_json, '$.thinking_tokens') > 0 OR json_extract(attrs_json, '$.reasoning_tokens') > 0)").run(sent().last);
+    setMeta('resent_thinking', 1);
+  }
+  const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null));
+  const timed = { run: (ms, key) => { if (Number(timedRow.run(ms, key, ms).changes)) again.run(key); } };
+  const fill = (key, extra) => { const j = JSON.stringify(clean(extra)); if (j === '{}') return; if (Number(patch.run(j, key, j).changes)) again.run(key); };
   const dropSession = db.prepare("DELETE FROM events WHERE session_id = ? AND source = 'transcript'");
-  const existing = db.prepare('SELECT source, input_tokens, output_tokens, cache_read, cache_creation, cost_usd, prompt_length FROM events WHERE dedupe = ?');
+  const askedBefore = db.prepare("SELECT prompt_id FROM events WHERE session_id = ? AND name = 'user_prompt' AND prompt_id IS NOT NULL AND ts <= ? ORDER BY ts DESC LIMIT 1");
+  const adopt = db.prepare("UPDATE events SET prompt_id = ? WHERE dedupe = ? AND source = 'transcript' AND prompt_id IS NULL");
+  const existing = db.prepare('SELECT source, prompt_id, input_tokens, output_tokens, cache_read, cache_creation, cost_usd, prompt_length, attrs_json FROM events WHERE dedupe = ?');
+  const resend = (key, ex, r) => { if (ex && Number(r.changes)) again.run(key); };
   const upUser = db.prepare(`INSERT INTO users (user_key, email, account_uuid, organization_id, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_key) DO UPDATE SET email = COALESCE(users.email, excluded.email), first_seen = MIN(users.first_seen, excluded.first_seen), last_seen = MAX(users.last_seen, excluded.last_seen)`);
   const upSession = db.prepare(`INSERT INTO sessions (session_id, user_key, entrypoint, app_version, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?)
@@ -169,8 +279,12 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
     setMeta('history_edited', (Number(getMeta('history_edited')) || 0) + 1); setMeta('history_edited_at', Date.now());
   };
 
-  const nothing = () => ({ reqs: new Set(), results: new Set(), prompts: new Set(), lines: new Set() });
-  const followed = makeFollower(() => ({ parser: makeTranscriptParser(), later: nothing() }));
+  const nothing = () => ({ reqs: new Set(), results: new Set(), prompts: new Set(), lines: new Set(), interrupts: new Set(), retries: new Set(), totals: new Set(), bgDone: new Set() });
+  const setBg = db.prepare("UPDATE events SET attrs_json = json_set(COALESCE(attrs_json, '{}'), '$.bg_ms', ?) WHERE dedupe = ? AND source = 'transcript' AND json_extract(attrs_json, '$.bg_ms') IS NOT ?");
+  const reqExtra = (q) => ({ thinking_ms: q.thinking_ms, stop_reason: q.stop_reason, aborted: q.aborted, requested_model: q.requested_model !== q.model ? q.requested_model : null,
+    'skill.name': q.skill, 'plugin.name': q.plugin, 'mcp_server.name': q.mcp });
+  const promptExtra = (pr) => ({ 'prompt.source': pr.source, 'prompt.subkind': pr.subkind, permission_mode: pr.mode, queued_ms: pr.queued_ms, images: pr.images, 'prompt.queued': pr.queued, 'prompt.command': pr.command });
+  const followed = makeFollower(() => ({ parser: makeTranscriptParser(), later: nothing() }), chunk);
   const IDLE_MS = 2 * 3600_000;
   const codexRead = new Map(), CODEX_EVERY_MS = 30_000, AG_EVERY_MS = 3_000;
 
@@ -182,15 +296,17 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
     return Math.max(since, Number(getMeta('reset_at')) || 0);
   }
 
-  const VERSION = 7;
+  const VERSION = 11;
   let resume = null;
   function run({ full = false, budgetMs = 0 } = {}) {
     if (status.running) return status;
-    if ((Number(getMeta('backfill_version')) || 1) < VERSION) { full = true; setMeta('backfill_version', VERSION); }
+    sentTo = sent().last;
+    const upgrading = (Number(getMeta('backfill_version')) || 1) < VERSION;
+    if (upgrading) full = true;
     if (resume) full = true;
     status.running = true;
-    const t0 = Date.now(), deadline = budgetMs ? t0 + budgetMs : Infinity, done = resume?.done || new Set(), readBefore = resume?.read || 0;
-    let more = false;
+    const t0 = Date.now(), deadline = budgetMs ? t0 + budgetMs : Infinity, done = resume?.done || new Set(), begun = resume?.begun || new Set(), readBefore = resume?.read || 0;
+    let more = false, partial = false;
     const stop = () => { if (Date.now() > deadline) more = true; return more; };
     const already = (file) => { if (!full) return false; if (done.has(file)) return true; done.add(file); return false; };
     const recovered = { api_request: 0, tool_result: 0, tool_decision: 0, user_prompt: 0, code_lines: 0 };
@@ -217,8 +333,9 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
         if (!full && seen && seen.size === st.size && seen.mtime_ms === st.mtimeMs) { if (st.mtimeMs < Date.now() - IDLE_MS) followed.logs.delete(file); continue; }
         if (seen && rewritten(file, seen, st)) noteRewritten(file, seen);
         files++;
-        const { s, text, bytes, more } = followed.follow(file, st, { again: full });
-        if (more) { settles = Math.min(settles, Date.now() + 1000); done.delete(file); }
+        const { s, text, bytes, more } = followed.follow(file, st, { again: full && !begun.has(file) });
+        begun.add(file);
+        if (more) { settles = Math.min(settles, Date.now() + 1000); done.delete(file); partial = true; }
         const todo = s.later;
         if (text) { const got = s.parser.feed(text); for (const k of Object.keys(todo)) for (const x of got[k]) todo[k].add(x); }
         for (const h of s.parser.limits.splice(0)) {
@@ -257,29 +374,37 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
                 check.costMismatch++;
                 if (check.examples.length < 10) check.examples.push({ kind: 'cost', request_id: rid, model: q.model, log: +cost.toFixed(7), telemetry: ex.cost_usd });
               }
+              fill('api:' + rid, reqExtra(q));
               continue;
             }
             touch(q.session_id, q.ts);
             const attrs = { request_id: rid, recovered_from: 'session log', cost_estimated: true, speed: u.speed || null, 'session.id': q.session_id,
               effort: q.effort, thinking_tokens: u.output_tokens_details?.thinking_tokens ?? null, 'app.entrypoint': ep(q.session_id),
-              ...(q.agent ? { 'agent.id': q.agent, 'agent.name': agentType(file) } : {}) };
+              ...(q.agent ? { 'agent.id': q.agent, 'agent.name': agentType(file) } : {}), ...clean(reqExtra(q)) };
             const r = ins.run('api:' + rid, q.ts, 'api_request', userKey, q.session_id, q.prompt_id, null, null, q.model,
               tok[0], tok[1], tok[2], tok[3], cost, null, null, JSON.stringify(attrs));
+            resend('api:' + rid, ex, r);
             if (!ex && Number(r.changes)) recovered.api_request++;
+            if (q.start != null && q.end >= q.start) timed.run(q.end - q.start, 'api:' + rid);
           }
           for (const res of todo.results) {
             if (res.ts > hi) { later.results.add(res); settles = Math.min(settles, res.ts + SETTLE_MS); }
             if (!inWindow(res.ts)) continue;
             const use = p.uses.get(res.id) || {};
             const params = null;
+            const done = res.bg ? p.bgDone.get(res.bg) : null;
+            const toolExtra = { background: use.background, input_stream_ms: use.input_stream_ms, interrupted: res.interrupted, denial: res.denial, sandboxed: res.sandboxed, tool_ms: res.tool_ms,
+              bg_ms: done != null && use.ts && done >= use.ts ? done - use.ts : null };
             for (const [name, key, decision] of [['tool_result', 'tr:', null], ['tool_decision', 'td:', res.decision?.decision || null]]) {
               if (name === 'tool_decision' && !decision) continue;
               const ex = existing.get(key + res.id);
-              if (ex && ex.source !== 'transcript') { if (use.cmd_kind || use.ext) label.run(use.cmd_kind || null, use.ext || null, key + res.id); continue; }
+              const extra = name === 'tool_result' ? toolExtra : { denial: res.denial };
+              if (ex && ex.source !== 'transcript') { if (use.cmd_kind || use.ext) label.run(use.cmd_kind || null, use.ext || null, key + res.id); fill(key + res.id, extra); continue; }
               touch(res.session_id, res.ts);
-              const attrs = { tool_use_id: res.id, tool_parameters: params, cmd_kind: use.cmd_kind, ext: use.ext, source: res.decision?.source || null, recovered_from: 'session log', 'session.id': res.session_id, 'app.entrypoint': ep(res.session_id) };
+              const attrs = { tool_use_id: res.id, tool_parameters: params, cmd_kind: use.cmd_kind, ext: use.ext, source: res.decision?.source || null, recovered_from: 'session log', 'session.id': res.session_id, 'app.entrypoint': ep(res.session_id), ...clean(extra) };
               const r = ins.run(key + res.id, res.ts, name, userKey, res.session_id, res.prompt_id, use.name || null,
                 name === 'tool_result' ? (res.is_error ? 0 : 1) : null, null, null, null, null, null, null, null, decision, JSON.stringify(attrs));
+              resend(key + res.id, ex, r);
               if (!ex && Number(r.changes)) recovered[name]++;
               if (name === 'tool_result' && use.ts && res.ts >= use.ts) timed.run(res.ts - use.ts, key + res.id);
             }
@@ -295,11 +420,13 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
                 check.promptMismatch++;
                 if (check.examples.length < 10) check.examples.push({ kind: 'prompt length', prompt_id: pid, log: pr.length, telemetry: ex.prompt_length });
               }
+              fill('up:' + pid, promptExtra(pr));
               continue;
             }
             touch(pr.session_id, pr.ts);
-            const attrs = { 'prompt.id': pid, prompt_length: pr.length, recovered_from: 'session log', 'session.id': pr.session_id, 'app.entrypoint': ep(pr.session_id) };
+            const attrs = { 'prompt.id': pid, prompt_length: pr.length, recovered_from: 'session log', 'session.id': pr.session_id, 'app.entrypoint': ep(pr.session_id), ...clean(promptExtra(pr)) };
             const r = ins.run('up:' + pid, pr.ts, 'user_prompt', userKey, pr.session_id, pid, null, null, null, null, null, null, null, null, pr.length, null, JSON.stringify(attrs));
+            resend('up:' + pid, ex, r);
             if (!ex && Number(r.changes)) recovered.user_prompt++;
           }
           for (const l of todo.lines) {
@@ -310,7 +437,28 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
             touch(l.session_id, l.ts);
             const attrs = { added: l.added, removed: l.removed, recovered_from: 'session log', 'session.id': l.session_id, 'app.entrypoint': ep(l.session_id) };
             const r = ins.run(l.key, l.ts, 'code_lines', userKey, l.session_id, null, null, null, null, null, null, null, null, null, null, null, JSON.stringify(attrs));
+            resend(l.key, ex, r);
             if (!ex && Number(r.changes)) recovered.code_lines++;
+          }
+          const own = (x, name, a, extra = {}) => {
+            if (x.ts > hi) { later[name].add(extra.later ?? x); settles = Math.min(settles, x.ts + SETTLE_MS); }
+            if (!inWindow(x.ts)) return;
+            const ex = existing.get(x.key);
+            if (ex && ex.source !== 'transcript') return;
+            touch(x.session_id, x.ts);
+            const attrs = { ...clean(a), recovered_from: 'session log', 'session.id': x.session_id, 'app.entrypoint': ep(x.session_id) };
+            resend(x.key, ex, ins.run(x.key, x.ts, extra.name, userKey, x.session_id, x.prompt_id ?? null, null, null, null, null, null, null, null, extra.cost ?? null, null, null, JSON.stringify(attrs)));
+          };
+          for (const x of todo.interrupts) own(x, 'interrupts', { during_tool: x.during_tool }, { name: 'interrupt' });
+          for (const x of todo.retries) own(x, 'retries', { status_code: x.status, attempt: x.attempt, retry_in_ms: x.wait_ms, max_retries: x.max }, { name: 'api_retry' });
+          for (const k of todo.totals) { const x = p.totals.get(k); own(x, 'totals', { total_ms: x.total_ms, api_ms: x.api_ms, api_ms_no_retry: x.api_ms_no_retry, tool_ms: x.tool_ms }, { name: 'session_totals', cost: x.cost, later: k }); }
+          for (const id of todo.bgDone) {
+            const res = p.results.find((r) => r.bg === id); if (!res) continue;
+            const use = p.uses.get(res.id) || {}, done = p.bgDone.get(id);
+            if (!use.ts || done < use.ts) continue;
+            const ms = done - use.ts, key = 'tr:' + res.id, ex = existing.get(key);
+            if (ex && ex.source !== 'transcript') fill(key, { bg_ms: ms });
+            else if (ex && Number(setBg.run(ms, key, ms).changes)) again.run(key);
           }
           s.later = later;
           if (!more && !Object.values(later).some((x) => x.size)) setFile.run(file, st.size, st.mtimeMs);
@@ -334,7 +482,8 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
         if (!x.session?.id) { setFile.run(file, st.size, st.mtimeMs); continue; }
         if (x.session.background) { dropSession.run(x.session.id); setFile.run(file, st.size, st.mtimeMs); continue; }
         const sid = x.session.id, entry = canonicalClient(x.session.entrypoint) || null;
-        const attrs = (o) => JSON.stringify({ ...o, recovered_from: 'codex log', 'session.id': sid, 'app.entrypoint': entry });
+        const sx = Object.fromEntries(Object.entries({ 'codex.source': x.session.source, thread_source: x.session.thread_source, parent_thread: x.session.parent }).filter(([, v]) => v != null));
+        const attrs = (o) => JSON.stringify({ ...Object.fromEntries(Object.entries(o).filter(([, v]) => v != null)), ...sx, recovered_from: 'codex log', 'session.id': sid, 'app.entrypoint': entry });
         let complete = true;
         const put = (key, ts, name, row, a) => {
           if (ts > hi) { complete = false; settles = Math.min(settles, ts + SETTLE_MS); return; }
@@ -345,21 +494,28 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
           upUser.run(userKey, me.email, me.account_uuid, me.organization_id, ts, ts);
           const r = insCodex.run(key, ts, name, userKey, sid, row.prompt_id ?? null, row.tool ?? null, row.success ?? null, row.model ?? null,
             row.input ?? null, row.output ?? null, row.cacheRead ?? null, row.cacheCreation ?? null, row.cost ?? null, row.length ?? null, null, attrs(a), 'codex');
+          resend(key, ex, r);
           if (!ex && Number(r.changes)) recovered[name] = (recovered[name] || 0) + 1;
         };
         db.exec('BEGIN IMMEDIATE');
         try {
-          for (const q of x.prompts) put(q.key, q.ts, 'user_prompt', { length: q.length, prompt_id: q.id }, { prompt_length: q.length });
+          for (const k of x.gone) forget(k);
+          const sub = x.session.thread_source && x.session.thread_source !== 'user' ? x.session.thread_source : null;
+          for (const q of x.prompts) put(q.key, q.ts, 'user_prompt', { length: q.length, prompt_id: q.id }, { prompt_length: q.length, 'prompt.source': sub ? 'subagent' : 'typed' });
           for (const q of x.reqs) put(q.key, q.ts, 'api_request', { model: q.model, input: q.input, output: q.output, cacheRead: q.cached, cacheCreation: q.cacheWrite, prompt_id: q.prompt_id,
             cost: estimateCost(q.model, { input_tokens: Math.max(0, q.input - q.cacheWrite), cache_read_input_tokens: q.cached, cache_creation_input_tokens: q.cacheWrite, output_tokens: q.output }) },
             { effort: q.effort, thinking_tokens: q.thinking, context_window: q.window });
           for (const q of x.steps) put(q.key, q.ts, 'tool_result', { tool: q.tool, success: q.ok ? 1 : 0 }, { duration_ms: q.ms, cmd_kind: q.cmd_kind, ext: q.ext });
           for (const q of x.lines) put(q.key, q.ts, 'code_lines', {}, { added: q.added, removed: q.removed });
           for (const q of x.compactions) put(q.key, q.ts, 'compaction', {}, { trigger: 'auto' });
+          for (const q of x.turns) put(q.key, q.ts, 'turn', {}, { duration_ms: q.ms, ttft_ms: q.ttft, mode: q.mode });
+          for (const q of x.aborts) put(q.key, q.ts, 'interrupt', {}, { reason: q.reason });
+          for (const q of [...x.steps, ...x.turns]) if (q.ms != null) timed.run(q.ms, q.key);
           if (complete) setFile.run(file, st.size, st.mtimeMs);
           db.exec('COMMIT');
         } catch (e) { db.exec('ROLLBACK'); throw e; }
       }
+      const orphans = [];
       for (const [surface, dir] of ANTIGRAVITY_HOMES) {
         let convs = null;
         for (const file of walk(dir).filter((f) => path.basename(f) === 'transcript.jsonl' && f.endsWith(path.join('.system_generated', 'logs', 'transcript.jsonl')))) {
@@ -402,29 +558,42 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
             upUser.run(userKey, me.email, me.account_uuid, me.organization_id, ts, ts);
             const r = insCodex.run(key, ts, name, userKey, owner, row.prompt_id ?? null, row.tool ?? null, row.success ?? null, row.model ?? null,
               row.input ?? null, row.output ?? null, row.cacheRead ?? null, row.cacheCreation ?? null, row.cost ?? null, row.length ?? null, null, attrs(a), 'antigravity');
+            resend(key, ex, r);
             if (!ex && Number(r.changes)) recovered[name] = (recovered[name] || 0) + 1;
           };
           db.exec('BEGIN IMMEDIATE');
           try {
-            for (const q of x.prompts) put(q.key, q.ts, 'user_prompt', { length: q.length, prompt_id: q.id }, { prompt_length: q.length });
+            for (const q of x.prompts) put(q.key, q.ts, 'user_prompt', { length: q.length, prompt_id: q.id }, { prompt_length: q.length, 'prompt.source': q.source });
             for (const q of x.reqs) put(q.key, q.ts, 'api_request', { model: q.model, input: q.input, output: q.output, cacheRead: q.cached, cacheCreation: q.cacheWrite, prompt_id: q.prompt_id,
               cost: estimateCost(q.model, { input_tokens: q.input, cache_read_input_tokens: q.cached, cache_creation_input_tokens: 0, output_tokens: q.output }) },
               { effort: q.effort, cost_estimated: true }, q.open);
-            for (const q of x.steps) put(q.key, q.ts, 'tool_result', { tool: q.tool, success: q.ok ? 1 : 0 }, { duration_ms: q.ms, cmd_kind: q.cmd_kind, ext: q.ext }, q.open);
+            if (owner !== sid) for (const q of x.reqs) if (!q.prompt_id) orphans.push([q.key, owner, q.ts]);
+            for (const q of x.steps) put(q.key, q.ts, 'tool_result', { tool: q.tool, success: q.ok ? 1 : 0 }, { duration_ms: q.ms, cmd_kind: q.cmd_kind, ext: q.ext, interrupted: q.interrupted || undefined }, q.open);
+            for (const q of x.errors) put(q.key, q.ts, 'agent_error', {}, {});
+            for (const q of x.interrupts) put(q.key, q.ts, 'interrupt', {}, {});
+            for (const q of [...x.reqs, ...x.steps]) if (q.ms != null) timed.run(q.ms, q.key);
             for (const q of x.lines) put(q.key, q.ts, 'code_lines', {}, { added: q.added, removed: q.removed }, q.open);
             if (complete) setFile.run(file, st.size, st.mtimeMs);
             db.exec('COMMIT');
           } catch (e) { db.exec('ROLLBACK'); throw e; }
         }
       }
+      if (orphans.length) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          for (const [key, owner, ts] of orphans) { const pid = askedBefore.get(owner, ts)?.prompt_id; if (pid && Number(adopt.run(pid, key).changes)) again.run(key); }
+          db.exec('COMMIT');
+        } catch (e) { db.exec('ROLLBACK'); throw e; }
+      }
       status.error = null;
       status.total = total;
+      if (upgrading && !more && !partial) setMeta('backfill_version', VERSION);
       if (total && !more) progress(null);
     } catch (e) {
       status.error = e.message;
       log(`backfill error: ${e.stack || e.message}`);
     } finally {
-      resume = more && full ? { done, total: status.total, read: readBefore + bytesRead } : null;
+      resume = (more || partial) && full ? { done, begun, total: status.total, read: readBefore + bytesRead } : null;
       status.more = more;
       status.running = false;
       status.lastRun = Date.now();
@@ -434,6 +603,7 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
       status.historyBytes = historyBytes;
       status.settlesAt = Number.isFinite(settles) ? settles : null;
       status.lastRecovered = recovered;
+      status.unseen = unseenNames();
       if (files) status.check = check;
       const n = Object.values(recovered).reduce((a, b) => a + b, 0);
       if (n) {
@@ -460,7 +630,7 @@ export function makeBackfill(db, { home, notify, log, progress = () => {} }) {
     setMeta('shutdown', 'running');
     setMeta('heartbeat', Date.now());
     clearInterval(beat);
-    beat = setInterval(() => { try { setMeta('heartbeat', Date.now()); } catch (e) { log(`heartbeat: ${e.code || e.message}${e.errstr ? ` (${e.errstr})` : ''}`); } }, HEARTBEAT_MS); beat.unref();
+    beat = setInterval(() => { try { setMeta('heartbeat', Date.now()); } catch (e) { if (!/locked|busy/i.test(`${e.message} ${e.errstr || ''}`)) log(`heartbeat: ${e.code || e.message}${e.errstr ? ` (${e.errstr})` : ''}`); } }, HEARTBEAT_MS); beat.unref();
   }
 
   return {

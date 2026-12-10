@@ -98,3 +98,111 @@ test('a subagent\'s requests in the session logs are marked with its kind and id
   assert.equal(store.db.prepare(`SELECT COUNT(*) n FROM events WHERE name = 'api_request' AND json_extract(attrs_json, '$."agent.id"') IS NULL`).get().n, 1, 'the main agent stays unmarked');
   store.close();
 });
+
+test('Codex logs: a repeated token report is no call, a tool step keeps its call id, and rows stored by an older reader heal on their own', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cu-bf-cx-'));
+  const day = path.join(dir, 'codex', 'sessions', '2026', '01', '01');
+  fs.mkdirSync(day, { recursive: true });
+  const at = (s) => T(`2026-01-01T10:00:0${s}Z`);
+  const usage = (input, output, total) => ({ type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: output }, total_token_usage: { total_tokens: total } } } });
+  const lines = [
+    { type: 'session_meta', payload: { id: 'cx1', originator: 'codex_cli_rs', cli_version: '0.1' } },
+    { type: 'turn_context', payload: { model: 'gpt-5' } },
+    { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'UserMessage', id: 'u1', content: [{ type: 'text', text: 'hi' }] } } },
+    usage(50, 10, 60),
+    usage(50, 10, 60),
+    { type: 'response_item', payload: { type: 'function_call', call_id: 'call_A', name: 'x' } },
+    { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'McpToolCall', id: 'call_A', server: 's', tool: 't', status: 'completed' } } },
+    { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', id: 'exec-1', exit_code: 0, parsed_cmd: [] } } },
+    usage(60, 10, 130),
+  ].map((r, i) => JSON.stringify({ timestamp: at(i), ...r }));
+  fs.writeFileSync(path.join(day, 'rollout-2026-01-01T10-00-00-cx1.jsonl'), lines.join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ on: true, since: '2025-12-31T00:00:00Z' }));
+  process.env.CLAUDE_CONFIG_DIR = path.join(dir, 'claude');
+  process.env.CODEX_HOME = path.join(dir, 'codex');
+  process.env.ANTIGRAVITY_HOME = path.join(dir, 'antigravity');
+  const { parseRollout } = await import('../collector/codex-backfill.js');
+  const x = parseRollout(lines.join('\n'));
+  assert.deepEqual(x.reqs.map((q) => q.key), ['cx:cx1:api:3', 'cx:cx1:api:8'], 'the same running total twice is one call');
+  assert.deepEqual(x.steps.map((q) => q.key), ['tr:call_A', 'cx:cx1:tr:7'], 'a step with a call id is keyed like live telemetry');
+  assert.deepEqual(x.gone.sort(), ['cx:cx1:api:4', 'cx:cx1:tr:6']);
+
+  const { makeBackfill } = await import('../collector/backfill.js?cx=' + Date.now());
+  const store = openDb(path.join(dir, 'u.db')), db = store.db;
+  db.prepare("INSERT INTO events (dedupe, ts, name, user_key, session_id, tool_name, success, source, agent) VALUES ('tr:call_A', ?, 'tool_result', 'u', 'cx1', 'mcp__s__t', 1, 'otel', 'codex')").run(Date.parse(at(6)));
+  const bf = makeBackfill(db, { home: dir, notify() {}, log() {} });
+  bf.run();
+  const keys = () => db.prepare(`SELECT dedupe, source, prompt_id FROM events WHERE name IN ('api_request', 'tool_result') ORDER BY dedupe`).all().map((r) => [r.dedupe, r.source, r.prompt_id]);
+  assert.deepEqual(keys(), [['cx:cx1:api:3', 'transcript', 'u1'], ['cx:cx1:api:8', 'transcript', 'u1'], ['cx:cx1:tr:7', 'transcript', null], ['tr:call_A', 'otel', null]], 'the live copy stays the only copy');
+
+  const old = db.prepare("INSERT INTO events (dedupe, ts, name, user_key, session_id, source, agent) VALUES (?, ?, ?, 'u', 'cx1', 'transcript', 'codex')");
+  old.run('cx:cx1:api:4', Date.parse(at(4)), 'api_request');
+  old.run('cx:cx1:tr:6', Date.parse(at(6)), 'tool_result');
+  db.exec("UPDATE events SET prompt_id = NULL WHERE dedupe = 'cx:cx1:api:3'; DELETE FROM mirror_again; UPDATE meta SET value = '10' WHERE key = 'backfill_version'");
+  fs.writeFileSync(path.join(dir, 'mirror.json'), JSON.stringify({ last: 1e9, redo: 0 }));
+  bf.run();
+  assert.deepEqual(keys(), [['cx:cx1:api:3', 'transcript', 'u1'], ['cx:cx1:api:8', 'transcript', 'u1'], ['cx:cx1:tr:7', 'transcript', null], ['tr:call_A', 'otel', null]], 'the repeat and the old step key are gone, the call is on its prompt again');
+  assert.deepEqual(db.prepare('SELECT dedupe FROM mirror_again').all().map((r) => r.dedupe), ['cx:cx1:api:3'], 'the healed call is sent again');
+  assert.deepEqual(db.prepare('SELECT dedupe, session_id FROM mirror_gone ORDER BY dedupe').all().map((r) => [r.dedupe, r.session_id]), [['cx:cx1:api:4', 'cx1'], ['cx:cx1:tr:6', 'cx1']], 'what was removed is noted for the website');
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('reading a session log again changes, marks and queues nothing; a sent row whose sent fields change is queued once; old queues clean up', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cu-bf-again-'));
+  const projects = path.join(dir, 'projects', 'proj');
+  fs.mkdirSync(projects, { recursive: true });
+  const file = path.join(projects, 's2.jsonl');
+  const line = (r) => JSON.stringify(r) + '\n';
+  const req = (rid, at, out) => ({ type: 'assistant', sessionId: 's2', promptId: 'p2', requestId: rid, timestamp: T(`2026-01-01T${at}Z`), message: { model: 'claude-opus-5-5', content: [], usage: { input_tokens: 1, output_tokens: out } } });
+  fs.writeFileSync(file, line({ type: 'user', sessionId: 's2', promptId: 'p2', timestamp: T('2026-01-01T10:00:00Z'), version: '2.1.0', entrypoint: 'cli', message: { role: 'user', content: 'hello' } }) + line(req('r1', '10:00:02', 5)));
+  fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ on: true, since: '2025-12-31T00:00:00Z' }));
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  process.env.CODEX_HOME = path.join(dir, 'codex');
+  process.env.ANTIGRAVITY_HOME = path.join(dir, 'antigravity');
+  const { makeBackfill } = await import('../collector/backfill.js?again=' + Date.now());
+  const { makeCardKeeper } = await import('../collector/cards/mac.js');
+  const store = openDb(path.join(dir, 'u.db')), db = store.db;
+  const keeper = makeCardKeeper(db);
+  await keeper.catchUp();
+  const reader = () => makeBackfill(db, { home: dir, notify() {}, log() {} });
+  const bf = reader();
+  const sentAll = () => fs.writeFileSync(path.join(dir, 'mirror.json'), JSON.stringify({ last: db.prepare('SELECT MAX(id) m FROM events').get().m, redo: 0 }));
+  const queued = () => db.prepare('SELECT dedupe FROM mirror_again ORDER BY id').all().map((r) => r.dedupe);
+  const dirty = () => db.prepare('SELECT COUNT(*) n FROM rollup_dirty').get().n;
+  const snapshot = () => JSON.stringify(db.prepare('SELECT * FROM events ORDER BY id').all());
+
+  bf.run(); await keeper.drain();
+  sentAll();
+  fs.appendFileSync(file, line({ type: 'system', subtype: 'informational', sessionId: 's2', timestamp: T('2026-01-01T10:01:00Z'), version: '2.1.0' }) + line(req('r2', '10:02:00', 7)));
+  bf.run(); await keeper.drain();
+  assert.deepEqual(queued(), [], 'a new row is not queued: the upload sends it in turn');
+  sentAll();
+  const was = snapshot();
+  for (const again of [bf, reader(), reader()]) {
+    again.run({ full: true });
+    assert.equal(snapshot(), was, 'a second read leaves every row as it was');
+    assert.equal(dirty(), 0, 'and marks no quarter hour for the summaries');
+    assert.deepEqual(queued(), [], 'and queues nothing');
+  }
+
+  fs.appendFileSync(file, line(req('r1', '10:00:03', 9)));
+  bf.run();
+  reader().run({ full: true });
+  bf.run({ full: true });
+  assert.deepEqual(queued(), ['api:r1'], 'the changed row is queued once');
+  assert.equal(db.prepare("SELECT output_tokens o FROM events WHERE dedupe = 'api:r1'").get().o, 9);
+
+  db.exec('DROP INDEX mirror_again_dedupe; DELETE FROM mirror_again');
+  const old = db.prepare('INSERT INTO mirror_again (dedupe) VALUES (?)');
+  for (const k of ['api:r1', 'api:r2', 'api:r1', 'up:p2', 'api:r1', 'gone']) old.run(k);
+  const r2 = db.prepare("SELECT id FROM events WHERE dedupe = 'api:r2'").get().id;
+  fs.writeFileSync(path.join(dir, 'mirror.json'), JSON.stringify({ last: r2 - 1, redo: 1 }));
+  reader();
+  assert.deepEqual(queued(), ['up:p2', 'api:r1'], 'an older Mac\'s queue keeps each sent row once and drops the rest');
+  fs.rmSync(path.join(dir, 'mirror.json'));
+  reader();
+  assert.deepEqual(queued(), [], 'nothing sent, nothing to send again');
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

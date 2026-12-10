@@ -2,11 +2,13 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { DatabaseSync } from 'node:sqlite';
 import { makeBackfill } from './backfill.js';
 import { makeCardKeeper } from './cards/mac.js';
+import { watchLocks } from './lock-watch.js';
 
 if (!isMainThread && workerData?.backfill) {
   const db = new DatabaseSync(workerData.file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 10000;');
   const log = (m) => parentPort.postMessage({ log: m });
+  watchLocks(db, { log, who: 'reader' });
   let wrote = false;
   const b = makeBackfill(db, { home: workerData.home, notify: () => { wrote = true; }, log, progress: (x) => parentPort.postMessage({ progress: x || false }) });
   const cards = makeCardKeeper(db, { log });

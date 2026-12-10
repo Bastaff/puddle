@@ -187,7 +187,6 @@ html:has(.showcase) body { overflow-x: clip; }
 .tp .rp-l { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; }
 .tp .rp-l .muted { font-weight: 400; }
 .tp .rp textarea { width: 100%; font: inherit; font-size: 15px; padding: 10px 12px; border-radius: calc(12px * var(--sq)); border: 1px solid var(--axis); background: var(--raised); color: var(--ink); resize: vertical; }
-.tp .rp-c { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
 .tp .rp details summary { cursor: pointer; font-size: 14px; color: var(--muted); }
 .tp .rp pre { max-height: 320px; overflow: auto; font-size: 11.5px; line-height: 1.45; padding: 10px 12px; margin: 8px 0 0; border-radius: calc(10px * var(--sq)); background: color-mix(in srgb, var(--ink) 5%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
 .tp .linkish { border: 0; background: none; font: inherit; font-weight: 800; color: var(--s2); padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }

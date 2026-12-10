@@ -1,7 +1,8 @@
 const LEARN = globalThis.LEARN || { on: false, explain: () => '' };
 let tip = document.getElementById('tip');
 if (!tip) { tip = document.createElement('div'); tip.id = 'tip'; tip.className = 'tip'; tip.setAttribute('role', 'tooltip'); tip.hidden = true; document.body.append(tip); }
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+import '/fmt.js';
+const { esc } = globalThis.PuddleFmt;
 
 export function showTip(e, html) {
   if (LEARN.on) {

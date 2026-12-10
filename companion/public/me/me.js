@@ -1,5 +1,6 @@
 import { mountPerson } from '/person.js';
 import { SHARE_PARTS } from '/share-parts.js';
+import '/fmt.js';
 
 const $ = (s) => document.querySelector(s);
 function sure(btn, text) {
@@ -8,7 +9,7 @@ function sure(btn, text) {
   btn._t = setTimeout(() => { delete btn.dataset.armed; btn.textContent = was; btn.classList.remove('armed'); }, 4000);
   return false;
 }
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const { esc } = globalThis.PuddleFmt;
 
 let signIn = null;
 fetch('/api/site-nav').then((r) => r.json()).then((d) => {
@@ -16,7 +17,12 @@ fetch('/api/site-nav').then((r) => r.json()).then((d) => {
   if (d.signedOut && !d.signIn) { const b = $('#share-live'); b?.setAttribute('aria-disabled', 'true'); b?.setAttribute('title', 'Share live needs Puddle\u2019s website, which this copy is built without'); }
   globalThis.PuddleBar?.nav(d);
 }).catch(() => {});
-mountPerson($('#pv'), { api: ({ from, to, tz }) => `/api/person?from=${from}&to=${to}&tz=${tz}`, stream: '/api/stream', you: true });
+mountPerson($('#pv'), {
+  api: ({ from, to, tz }) => `/api/person?from=${from}&to=${to}&tz=${tz}`,
+  card: (name, { from, to, tz }) => `/api/card/${name}?from=${from}&to=${to}&tz=${tz}`,
+  stream: '/api/stream',
+  you: true,
+});
 
 const clock = (min) => `${Math.floor(min / 60)}:${String(Math.round(min % 60)).padStart(2, '0')}`;
 const COPY_IC = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>';

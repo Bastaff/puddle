@@ -37,7 +37,7 @@ const bool = (x) => {
 
 const nanosToMs = (ns) => {
   if (ns == null || ns === '' || ns === '0' || ns === 0) return null;
-  try { return Number(BigInt(ns) / 1000000n); } catch { return null; }
+  try { const ms = Number(BigInt(ns) / 1000000n); return ms > 0 && ms < 1e14 ? ms : null; } catch { return null; }
 };
 
 export function identityOf(a) {
@@ -73,6 +73,7 @@ export function parseLogs(body) {
   for (const rl of body?.resourceLogs || []) {
     const res = attrsToObj(rl.resource?.attributes);
     for (const sl of rl.scopeLogs || rl.instrumentationLibraryLogs || []) {
+      const history = sl.scope?.name === 'puddle.history';
       for (const rec of sl.logRecords || []) {
         let a = { ...res, ...attrsToObj(rec.attributes) };
         const bodyVal = anyValue(rec.body);
@@ -90,7 +91,9 @@ export function parseLogs(body) {
           nanosToMs(rec.timeUnixNano) ||
           nanosToMs(rec.observedTimeUnixNano) ||
           Date.now();
-        out.push(eventRow(name, ts, a));
+        const row = eventRow(name, ts, a), key = history ? a['puddle.key'] : null;
+        if (typeof key === 'string' && key.length > 0 && key.length <= 500 && !ID_KEY.test(key)) row.key = key;
+        out.push(row);
       }
     }
   }
@@ -116,6 +119,7 @@ export function scrubPayload(body) {
   return body;
 }
 
+export const ID_KEY = /^(api|tr|td|up):/;
 export function dedupeKey(name, a) {
   if (name === 'api_request' && a.request_id) return 'api:' + a.request_id;
   if (name === 'tool_result' && a.tool_use_id) return 'tr:' + a.tool_use_id;
@@ -129,6 +133,7 @@ export function eventRow(name, ts, a) {
   const s = sessionOf(a);
   const attrs = { ...a };
   for (const k of TEXT_KEYS) delete attrs[k];
+  delete attrs['puddle.key'];
   if (TOOL_EVENTS.has(name)) for (const k of TOOL_DETAIL_KEYS) delete attrs[k];
   const rawPrompt = [a.prompt, a.prompt_text].find((v) => typeof v === 'string' && v !== '<REDACTED>');
   const promptLen = num(a.prompt_length) ?? (rawPrompt ? rawPrompt.length : null);

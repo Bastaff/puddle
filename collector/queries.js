@@ -5,8 +5,8 @@ import { asSql } from './sql.js';
 import { WINNERS, daySplit, doneDays, pqReady, TOOL_CATEGORY, CATEGORIES } from './fast.js';
 import { activeSegments, rhythm } from './forecast.js';
 import { workDays, kindDays } from './mework.js';
-import { sessionSegments, workTime, AWAY } from './worktime.js';
-import { workSegments, workReady, agentRuns } from './worktable.js';
+import { sessionSegments, workTime, resolveHuman, workEventCols, toWorkEvent, WORK_NAMES, WINDOW as HUMAN_WINDOW } from './worktime.js';
+import { workSegments, workReady, agentRuns, presenceOf, sessionScripted } from './worktable.js';
 import { profile, commonFacts } from './insights-text.js';
 import { planLabel, planTool, isRun, canonicalClient } from './agents.js';
 
@@ -186,32 +186,31 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
     inp: Number(r.inp) || 0, out: Number(r.out) || 0, cr: Number(r.cr) || 0, cw: Number(r.cw) || 0 });
   const activeRuns = async (f) => {
     const from = Math.floor(f.from), to = Math.ceil(f.to);
-    const w = where({ ...f, from: 0, to: 8.64e15 }, 'r', { ts: 'start_ts', org: 'r.org' });
-    const runs = await all(`SELECT r.user_key, r.session_id, r.org, r.start_ts, r.end_ts FROM active_run r WHERE r.end_ts >= ? AND r.start_ts < ? AND ${w.sql}`, [from, to, ...w.params]);
-    const names = ACTIVE_NAMES.map((x) => `'${x}'`).join(', '), org = J('e.attrs_json', 'context.org');
+    const plain = !f.client && !f.model && !(f.scope && f.scope.some((m) => !m.all));
+    const since = new Map((f.scope || []).map((m) => [m.account_id, Math.floor(m.since || 0)]));
+    const segs = plain && rollup() && await workReady(S)
+      ? await workSegments(S, { from, to, members: f.members || (f.scope ? [...since.keys()] : null), user: f.user })
+      : await rawSegments(f);
     const out = new Map();
-    for (const r of runs) {
-      let a = Number(r.start_ts), b = Number(r.end_ts);
-      if (a < from || b >= to) {
-        const c = await one(`SELECT MIN(ts) a, MAX(ts) b FROM events e WHERE e.session_id = ? AND e.name IN (${names}) AND ${org} IS NOT DISTINCT FROM ? AND e.ts >= ? AND e.ts <= ?`,
-          [r.session_id, r.org, Math.max(a, from), Math.min(b, to - 1)]);
-        if (c?.a == null) continue;
-        a = Number(c.a); b = Number(c.b);
-      }
-      if (!out.has(r.user_key)) out.set(r.user_key, []);
-      out.get(r.user_key).push({ session: r.session_id, a, b });
+    for (const s of segs) {
+      if (s.kind !== 'agent' && s.kind !== 'sub') continue;
+      const a = Math.max(s.a, from, since.get(s.user_key) || 0), b = Math.min(s.b, to);
+      if (b > a) (out.get(s.user_key) || out.set(s.user_key, []).get(s.user_key)).push({ session: s.session, a, b });
     }
     return out;
   };
   const rawSegments = async (f) => {
-    const w = where({ ...f, from: f.from - AWAY }, 'e');
-    const rows = await all(`SELECT e.user_key, e.session_id, e.ts, e.name, e.tool_name tool, e.duration_ms dur, COALESCE(${J('e.attrs_json', 'agent.id')}, ${J('e.attrs_json', 'agent.name')}) sub,
-        CASE WHEN e.name = 'tool_decision' AND ${J('e.attrs_json', 'source')} LIKE 'user%' THEN 1 ELSE 0 END by_user, s.entrypoint
-      FROM events e LEFT JOIN sessions s ON s.session_id = e.session_id WHERE e.session_id IS NOT NULL AND e.name IN ('user_prompt', 'api_request', 'tool_result', 'tool_decision') AND ${w.sql}
+    const w = where({ ...f, from: f.from - HUMAN_WINDOW }, 'e');
+    const rows = await all(`SELECT e.session_id, ${workEventCols(J)}
+      FROM events e WHERE e.session_id IS NOT NULL AND e.name IN (${WORK_NAMES.map((n) => `'${n}'`).join(', ')}) AND ${w.sql}
       ORDER BY e.ts, e.id`, w.params);
     const by = new Map(); for (const r of rows) (by.get(r.session_id) || by.set(r.session_id, []).get(r.session_id)).push(r);
-    return [...by].flatMap(([sid, ev]) => sessionSegments(ev.map((r) => ({ ts: r.ts, name: r.name, tool: r.tool, dur: r.dur, sub: r.sub ?? null, byUser: Number(r.by_user) === 1 })), { scripted: isRun(ev[0].entrypoint) })
-      .map((x) => ({ ...x, session: sid, user_key: ev.findLast((r) => r.user_key != null)?.user_key ?? null, scripted: isRun(ev[0].entrypoint) })));
+    const out = [];
+    for (const [sid, ev] of by) {
+      const scripted = await sessionScripted(S, sid);
+      for (const x of sessionSegments(ev.map(toWorkEvent), { scripted })) out.push({ ...x, session: sid, user_key: ev.findLast((r) => r.user_key != null)?.user_key ?? null, scripted });
+    }
+    return out;
   };
   const unionRuns = (list) => {
     const segs = (list || []).filter((x) => x.b > x.a).map((x) => [x.a, x.b]).sort((x, y) => x[0] - y[0]), out = [];
@@ -230,10 +229,7 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
     return { min, last, today };
   };
   const sessionTimesIn = async (f) => {
-    if (rollup()) return sessionTimes(await activeRuns(f), null);
-    const w = where(f, 'e');
-    const rows = await all(`SELECT e.session_id session, ts FROM events e WHERE name IN ('user_prompt', 'api_request', 'tool_result') AND ${w.sql}`, w.params);
-    return sessionTimes(null, new Map([['all', rows]]));
+    return sessionTimes(await activeRuns(f), null);
   };
 
   const source = (f, { names = null, model = false, cuts = [], rawOnly = false, day = null, edges = false } = {}) => {
@@ -560,6 +556,8 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
       } else segs = await rawSegments(f);
       const range = { from: f.from, to: f.to, tzMin }, groups = new Map();
       for (const s of segs) (groups.get(s.user_key) || groups.set(s.user_key, []).get(s.user_key)).push(s);
+      for (const [u, list] of groups) groups.set(u, resolveHuman(list, list.some((x) => x.kind === 'youw') ? await presenceOf(S, u, f.from - HUMAN_WINDOW, f.to) : null));
+      segs = [...groups.values()].flat();
       const scripted = (list) => workTime(list.filter((s) => s.scripted), range).agent;
       return { all: { ...workTime(segs, range), scripted: scripted(segs) }, byUser: new Map([...groups].map(([u, list]) => [u, { ...workTime(list, range), scripted: scripted(list) }])) };
     },
@@ -842,9 +840,7 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
 
       const sPrompt = promptSource(f);
       const runsBy$ = group(`SELECT e.user_key, e.prompt_id, SUM(up) up, SUM(steps) steps, SUM(fails) fails FROM ${sPrompt.sql} GROUP BY 1, 2`, sPrompt.params);
-      const act$ = rollup() ? Promise.all([activeRuns(f), activeRuns({ ...f, from: f.from - len, to: f.from }), null, null])
-        : Promise.all([null, null, group(`SELECT e.user_key, e.session_id session, ts FROM events e WHERE name IN ('user_prompt', 'api_request', 'tool_result') AND ${w.sql}`, w.params),
-          group(`SELECT e.user_key, e.session_id session, ts FROM events e WHERE name IN ('user_prompt', 'api_request', 'tool_result') AND ${wp.sql}`, wp.params)]);
+      const act$ = Promise.all([activeRuns(f), activeRuns({ ...f, from: f.from - len, to: f.from }), null, null]);
       const segsOf = (u) => (runsNow ? unionRuns(runsNow.get(u)) : activeSegments(actRows.get(u) || []));
       const offsetOf = tzOffset(tzMin);
       const hoursOf = (segs, tz) => {
@@ -1189,7 +1185,7 @@ export function makeQueries(db, { now: clock = () => Date.now(), rollup = () => 
       const now = clock();
       let rows;
       if (rollup() && !one.scope?.some((m) => !m.all) && !one.client && await workReady(S)) rows = { runs: await agentRuns(S, row.user_key, now - 90 * 86400_000, now + 60_000) };
-      else if (!one.scope?.some((m) => !m.all) && !one.client) rows = { runs: (await rawSegments({ ...one, user: row.user_key, from: now - 90 * 86400_000, to: now + 60_000 })).filter((x) => x.kind !== 'you').map((x) => ({ start: x.a, end: x.b })) };
+      else if (!one.scope?.some((m) => !m.all) && !one.client) rows = { runs: (await rawSegments({ ...one, user: row.user_key, from: now - 90 * 86400_000, to: now + 60_000 })).filter((x) => x.kind === 'agent' || x.kind === 'sub').map((x) => ({ start: x.a, end: x.b })) };
       else if (rollup()) {
         const w = where({ ...one, from: 0, to: 8.64e15 }, 'r', { ts: 'start_ts', org: 'r.org' });
         rows = { runs: await all(`SELECT r.start_ts AS start, r.end_ts AS "end" FROM active_run r WHERE r.end_ts >= ? AND r.start_ts < ? AND ${w.sql}`, [now - 90 * 86400_000, now + 60_000, ...w.params]) };

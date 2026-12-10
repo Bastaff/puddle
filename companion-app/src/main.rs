@@ -15,6 +15,31 @@ const POPOVER: (f64, f64) = (328.0, 560.0);
 const POPOVER_MARGIN: f64 = 14.0;
 const ME: &str = if DEV { "http://127.0.0.1:4611/" } else { "http://127.0.0.1:4601/" };
 const DATA: (&str, &str) = if DEV { (".puddle-dev", ".joule-dev") } else { (".puddle", ".joule") };
+static LAUNCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static MARKS: std::sync::Mutex<Vec<(&'static str, u128)>> = std::sync::Mutex::new(Vec::new());
+fn mark(step: &'static str) {
+    let ms = LAUNCH.get_or_init(std::time::Instant::now).elapsed().as_millis();
+    if let Ok(mut m) = MARKS.lock() { if !m.iter().any(|(s, _)| *s == step) { m.push((step, ms)); } }
+}
+fn write_launch() {
+    let Ok(mut m) = MARKS.lock() else { return };
+    if m.is_empty() || m.iter().any(|(s, _)| *s == "written") { return; }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let total = m.last().map(|x| x.1).unwrap_or(0);
+    let run = format!("l{}", now % 1_000_000);
+    let lines: String = m.iter().map(|(s, ms)| format!("{}\n", serde_json::json!({ "t": now - (total - ms), "view": "app", "run": run, "kind": "launch", "label": s, "ms": ms }))).collect();
+    m.push(("written", 0));
+    if let Some(d) = data_dir().map(|d| d.join("logs")) {
+        let _ = std::fs::create_dir_all(&d);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(d.join("perf.ndjson")) { use std::io::Write; let _ = f.write_all(lines.as_bytes()); }
+    }
+}
+
+fn dev_mark() -> &'static str {
+    if !DEV { return ""; }
+    "(() => { if (window.top !== window) return; const put = () => { if (!document.documentElement) return requestAnimationFrame(put); const h = document.createElement('div'); h.setAttribute('aria-hidden', 'true'); h.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646'; const r = h.attachShadow({ mode: 'closed' }); r.innerHTML = '<div style=\"position:fixed;top:0;left:0;right:0;height:4px;background:repeating-linear-gradient(135deg,#ff6a00 0 10px,#ffb000 10px 20px)\"></div><div style=\"position:fixed;right:10px;bottom:10px;padding:2px 8px;border-radius:6px;background:#ff6a00;color:#fff;font:700 11px/16px -apple-system,system-ui,sans-serif;letter-spacing:.08em\">DEV</div>'; document.documentElement.appendChild(h); }; put(); })();"
+}
+
 fn data_dir() -> Option<std::path::PathBuf> {
     std::env::var("PUDDLE_DIR").or_else(|_| std::env::var("JOULE_DIR")).map(std::path::PathBuf::from).ok()
         .or_else(|| std::env::var("HOME").ok().map(|h| {
@@ -498,7 +523,7 @@ fn on_action(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'static {
             "open_me" => open_me(&app),
             "connect" => connect_in_browser(),
             t if t.starts_with("theme_") => set_theme(&t[6..]),
-            "splash_done" => paint_bg(&app),
+            "splash_done" => { mark("drawn"); write_launch(); paint_bg(&app) }
             "quit" => app.exit(0),
             "uninstall_finish" => {
                 if let Some(b) = place::live_bundle().filter(|b| place::kind(b) == place::Kind::Permanent) {
@@ -524,7 +549,8 @@ fn main_window(app: &AppHandle) -> WebviewWindow {
     }
     let w = splash(WebviewWindowBuilder::new(app, "main", url("/?app")))
         .on_navigation(on_action(app))
-        .title("Puddle")
+        .title(if DEV { "Puddle Dev" } else { "Puddle" })
+        .initialization_script(dev_mark())
         .theme(theme_now())
         .inner_size(440.0, 760.0)
         .resizable(true)
@@ -554,6 +580,7 @@ fn popover(app: &AppHandle) -> WebviewWindow {
         return w;
     }
     let w = WebviewWindowBuilder::new(app, "popover", WebviewUrl::External(format!("{ME}popover?app").parse().expect("valid url")))
+        .initialization_script(dev_mark())
         .on_navigation(on_action(app))
         .inner_size(POPOVER.0, POPOVER.1)
         .theme(theme_now())
@@ -669,11 +696,13 @@ fn open_view_at(app: &AppHandle, url: &str, frame: Option<(i32, i32, u32, u32)>)
         let _ = p.hide();
     }
     let Ok(target) = url.parse::<tauri::Url>() else { return };
+    mark("window");
     let w = match app.get_webview_window("view") {
         Some(w) => { let _ = w.navigate(target); w }
         None => match splash(WebviewWindowBuilder::new(app, "view", WebviewUrl::External(target)).background_color(page_color(is_dark())))
             .on_navigation(on_action(app))
-            .title("Puddle")
+            .title(if DEV { "Puddle Dev" } else { "Puddle" })
+        .initialization_script(dev_mark())
             .theme(theme_now())
             .inner_size(1240.0, 860.0)
             .min_inner_size(420.0, 500.0)
@@ -957,6 +986,7 @@ fn main() {
         std::process::exit(if r == "ok" { 0 } else { 1 });
     }
     if std::env::args().any(|a| a == "--collector") { collector_main(); }
+    mark("start");
     if std::env::args().any(|a| a == "--remove-collector") { println!("{}", agent("unregister")); std::process::exit(0); }
     move_data_dir();
     let here = place::live_bundle();
@@ -969,7 +999,9 @@ fn main() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
+            mark("setup");
             let collector = if settled { reconcile(&here) } else { eprintln!("puddle: running from a temporary place; nothing is registered"); "off".to_string() };
+            mark("reconcile");
             let approval = collector == "approval";
             let collector = collector == "enabled";
             #[cfg(target_os = "macos")]
@@ -1035,6 +1067,7 @@ fn main() {
                     }
                 })
                 .build(app)?;
+            mark("menu");
 
             let child = if collector {
                 let mut up = false;
@@ -1046,6 +1079,7 @@ fn main() {
                 }
                 if up { None } else { eprintln!("puddle: the background collector didn't answer; running the helper here"); stop_helper(); ensure_services(app.handle()) }
             } else { ensure_services(app.handle()) };
+            mark("collector");
             app.manage(Companion(std::sync::Mutex::new(child)));
             if settled {
                 let h = app.handle().clone();
@@ -1124,10 +1158,13 @@ fn main() {
                 }
             }
             let handle = app.handle().clone();
+            mark("tasks");
             popover(&handle);
+            mark("popover");
             let fresh = local("GET", "/api/status")
                 .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
                 .map_or(true, |v| v["needsSetup"].as_bool().unwrap_or(true) || v["translocated"].as_bool().unwrap_or(false));
+            mark("status");
             if !settled {
                 show_main(&handle, "/?app&move");
             } else if fresh {

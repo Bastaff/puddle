@@ -12,15 +12,15 @@ export const valOf = (b) => (b <= 0 ? 0 : Math.round(Math.exp((b - 0.5) * STEP))
 
 export default {
   name: 'prompts',
-  version: 3,
+  version: 5,
   grain: 'prompt',
-  consumes: ['user_prompt', 'api_request', 'assistant_response', 'tool_result', 'subagent_completed'],
+  consumes: ['user_prompt', 'api_request', 'assistant_response', 'tool_result', 'subagent_completed', 'interrupt'],
   columns: { prompt_id: 'TEXT', org: 'TEXT', ts: 'BIG', up: 'BIG', steps: 'BIG', fails: 'BIG', cost: 'REAL', wall: 'BIG', agent_cost: 'REAL', agents: 'BIG', main_read: 'REAL', main_calls: 'BIG',
     len: 'BIG', mode: 'TEXT', images: 'BIG', command: 'BIG', src: 'TEXT', interrupted: 'BIG', queued: 'BIG', wall_b: 'BIG', len_b: 'BIG', gap_b: 'BIG', streak: 'BIG', streak_tool: 'TEXT' },
   indexes: ['prompt_id'],
   fold(events, base) {
     const o = { org: null, ts: null, up: 0, steps: 0, fails: 0, cost: 0, agent_cost: 0, agents: 0, main_read: 0, main_calls: 0, wall: null, streak: 0, streak_tool: null };
-    let first = null, ans = null, cur = null, run = 0;
+    let first = null, ans = null, cur = null, run = 0, stops = 0;
     for (const e of events) {
       o.org = o.org ?? e.a['context.org'] ?? null;
       if (e.name === 'user_prompt') { o.up++; if (!first) first = e; }
@@ -35,10 +35,11 @@ export default {
         else if (['', 'main', 'sdk', 'repl_main_thread'].includes(qs)) { o.main_read += num(e.cache_read); o.main_calls++; }
       }
       if (e.name === 'subagent_completed') o.agents++;
+      if (e.name === 'interrupt') stops++;
       if (ANS.has(e.name)) ans = ans == null ? e.ts : Math.max(ans, e.ts);
     }
-    if (first) Object.assign(o, { ts: first.ts, wall: ans == null ? null : ans - first.ts, len: int(first.prompt_length), mode: first.a['prompt.mode'] ?? null, images: int(first.a['prompt.images']),
-      command: int(first.a['prompt.command']), src: first.a['prompt.source'] ?? null, interrupted: int(first.a['prompt.interrupted']), queued: int(first.a['prompt.queued']) });
+    if (first) Object.assign(o, { ts: first.ts, wall: ans == null ? null : ans - first.ts, len: int(first.prompt_length), mode: first.a['prompt.mode'] ?? first.a.permission_mode ?? null, images: int(first.a['prompt.images'] ?? first.a.images),
+      command: int(first.a['prompt.command']), src: first.a['prompt.source'] ?? null, interrupted: int(first.a['prompt.interrupted']) ?? stops, queued: int(first.a['prompt.queued']) });
     if (first) { const gap = base.prev_ts == null ? null : first.ts - base.prev_ts; Object.assign(o, { wall_b: binOf(o.wall), len_b: o.len > 0 ? binOf(o.len) : null, gap_b: gap != null && gap >= 0 && gap < 4 * 3600_000 ? binOf(gap) : null }); }
     return [o];
   },

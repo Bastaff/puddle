@@ -1,7 +1,9 @@
 import { K } from '/craft.js';
-import { esc } from '/you.js';
+import '/fmt.js';
 
-const { perH, shell, none, plotBox, box, paint, bar, stub, tip, buckets, hrs, nf, sz, anim, keep, sum, G } = K;
+const { esc, big } = globalThis.PuddleFmt;
+
+const { perH, shell, none, plotBox, box, paint, bar, tip, buckets, hrs, nf, sz, anim, keep, sum, G } = K;
 export const PROJ = ['var(--s1)', 'var(--s3)', 'var(--s4)', 'var(--s7)', 'var(--s5)', 'var(--s6)', 'var(--s8)'];
 export const projColor = (i) => PROJ[i] ?? 'var(--k-other)';
 const fit = (card) => {
@@ -71,12 +73,8 @@ const what = {
   },
 };
 
-const big = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1).replace(/\.0$/, '')}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K` : nf(n));
-const proj = (n) => String(n || '').split('/').pop();
 const when$ = (b) => (b.days.length > 1 ? `Week of ${b.label}` : b.label);
 const row = (attrs, name, sw, bar$, val) => `<div class="tw-row" ${attrs}><span class="tw-nm">${sw ? `<i style="background:${sw}"></i>` : ''}${esc(name)}</span>${bar$}<b>${val}</b></div>`;
-const track = (v, mx, c) => `<em class="tw-bar tw-track"><span style="width:${Math.max(2, (v / Math.max(1e-9, mx)) * 100)}%"><i style="flex:1;background:${c}"></i></span></em>`;
-const hovRows = (card, hover, info) => { for (const r of card.querySelectorAll('.tw-row')) hover(r, () => info(r.dataset)); };
 const fitDraw = (card, id) => { anim(card, id); fit(card); requestAnimationFrame(() => fit(card)); };
 
 
@@ -489,29 +487,13 @@ const wnTip = (ctx, D, i) => {
   return ptt(esc(tl), `${hrs(c.a)}<span class="pl-u">${IC_AG}agent time</span>`, `<span>${IC_TM}${hrs(c.y)} team time</span><span>${ps.length} ${ps.length === 1 ? 'person' : 'people'}</span>`,
     ps.slice(0, 10).map(([u, v]) => ({ c: ctx.colorOf(u), w: v.a / pm, n: `${face(ctx, u)}${esc(ctx.nameOf(u))}`, v: `<span class="wn-v">${IC_AG}${hrs(v.a)}</span><span class="wn-v">${IC_TM}${hrs(v.y)}</span>` })));
 };
-const cap = (x, y, w, h, fill, extra = '') => (h <= 0 || w <= 0 ? '' : `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(w / 2, h / 2)}" fill="${fill}"${extra}/>`);
-const wnHit = (D, b, slot, horiz) => D.cols.map((_, i) => (horiz ? `<rect data-i="${i}" x="0" y="${i * slot}" width="${b.W}" height="${slot}" fill="transparent"/>` : `<rect data-i="${i}" x="${i * slot}" y="0" width="${slot}" height="${b.H}" fill="transparent"/>`)).join('');
-const rr = (x, y, w, h, r, fill, extra = '') => (h <= 0 || w <= 0 ? '' : `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(r, w / 2, h / 2)}" fill="${fill}"${extra}/>`);
-const tin = (x, y, t, cls, a = 'middle') => `<text x="${x}" y="${y}" text-anchor="${a}" class="${cls}">${t}</text>`;
-const wdl = (D, i, s, n) => (i === D.ti ? (D.bs[i].days.length > 1 ? 'NOW' : 'TODAY') : D.bs.length <= 7 ? new Date(D.bs[i].start).toLocaleDateString('en-GB', { weekday: s ? 'narrow' : 'short' }).toUpperCase() : D.bs[i].label.split(' ')[0]);
+const wdl = (D, i, s) => (i === D.ti ? (D.bs[i].days.length > 1 ? 'NOW' : 'TODAY') : D.bs.length <= 7 ? new Date(D.bs[i].start).toLocaleDateString('en-GB', { weekday: s ? 'narrow' : 'short' }).toUpperCase() : D.bs[i].label.split(' ')[0]);
 const fold = (D, max) => { const n = D.cols.length; if (n <= max) return D; const k = Math.ceil(n / max), cols = [], bs = []; let ti = -1;
   for (let i = 0; i < n; i += k) { const c = { a: 0, y: 0, who: new Map() }; D.cols.slice(i, i + k).forEach((x, j) => { c.a += x.a; c.y += x.y; for (const [u, v] of x.who) { const w = c.who.get(u) || { a: 0, y: 0 }; w.a += v.a; w.y += v.y; c.who.set(u, w); } if (i + j === D.ti) ti = cols.length; }); cols.push(c); bs.push({ ...D.bs[i], days: D.bs.slice(i, i + k).flatMap((x) => x.days) }); }
   return { ...D, cols, bs, ti, mx: Math.max(60, ...cols.map((c) => Math.max(c.a, c.y))) }; };
 const hh = (m) => (!m ? '0h' : m >= 60000 ? `${(m / 60000).toFixed(1).replace(/\.0$/, '')}kh` : hrs(m).replace(' ', '').replace('min', 'm'));
-const pct$ = (v, D) => `${Math.max(0, Math.min(100, (v / D.mx) * 100))}%`;
-const faces = (ctx, c, n = 3) => { const ps = [...c.who].sort((p, q) => q[1].a - p[1].a); return ps.length ? `<span class="wj-fs">${ps.slice(0, n).map(([u]) => `<i style="background:${ctx.colorOf(u)}">${esc((ctx.nameOf(u) || '?')[0])}</i>`).join('')}${ps.length > n ? `<em>+${ps.length - n}</em>` : ''}</span>` : ''; };
 const wdS = (D, i, s) => (s && i === D.ti ? '•' : i !== D.ti && D.bs[i].days.length > 1 ? new Date(D.bs[i].start).toLocaleDateString('en-GB', s ? { day: 'numeric' } : { day: 'numeric', month: 'short' }).toUpperCase() : wdl(D, i, s));
 const dayCls = (D, i) => `wj-d${i === D.ti ? ' on' : ''}`;
-const ppH = (v, D, k = 0.8) => Math.max(v ? 2 : 0, Math.min(100, (v / D.mx) * 100 * k));
-const pair = (D, s, o = {}) => {
-  const n = D.cols.length;
-  return `<div class="pp ${o.cls || ''}">${D.cols.map((c, i) => {
-    const on = i === D.ti, ha = ppH(c.a, D, o.k), hy = ppH(c.y, D, o.k), lab = `<span class="pp-l">${esc(wdS(D, i, s))}</span>`;
-    const num = (v, h) => (s && !(o.wide && on) ? '' : `<b class="${o.inside && h > 24 ? 'in' : ''}">${hh(v)}</b>`);
-    if (o.rows) return `<div class="pp-r${on ? ' on' : ''}" data-i="${i}">${lab}<div class="pp-t"><div class="pp-b a" style="--w:${ha}%">${s ? '' : `<b>${hh(c.a)}</b>`}</div><div class="pp-b y" style="--w:${hy}%">${s ? '' : `<b>${hh(c.y)}</b>`}</div></div></div>`;
-    return `<div class="pp-d${on ? ' on' : ''}" data-i="${i}" style="flex:${o.wide && on ? 2.2 : 1} 1 0">${o.lab === 'top' ? lab : ''}<div class="pp-t"><div class="pp-b a" style="--h:${ha}%">${num(c.a, ha)}${o.lab === 'bar' ? lab : ''}</div><div class="pp-b y" style="--h:${hy}%">${num(c.y, hy)}</div></div>${!o.lab ? lab : ''}</div>`;
-  }).join('')}</div>`;
-};
 const IC_AG = '<svg class="wj-ic ag" viewBox="0 0 12 12" aria-label="Agents"><path fill-rule="evenodd" d="M6 .4a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM5.5 2.2h1v1.2h-1zM3.5 3.2h5a2 2 0 0 1 2 2v3.8a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2V5.2a2 2 0 0 1 2-2zM4.4 5.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM7.6 5.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM.3 6h1v2.2h-1zM10.7 6h1v2.2h-1z"/></svg>';
 const IC_TM = '<svg class="wj-ic tm" viewBox="0 0 12 12" aria-label="Team"><circle cx="6" cy="3.6" r="2.5"/><path d="M1.4 11.4a4.6 4.6 0 0 1 9.2 0z"/></svg>';
 const WNV = [
@@ -537,7 +519,7 @@ const whenLab = {
   },
 };
 
-const hmT = (m) => `${Math.floor((m || 0) / 60)}:${String(Math.round((m || 0) % 60)).padStart(2, '0')}`;
+const hmT = (m) => { const t = Math.round(m || 0); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const todayParts = (p, live) => {
   const t = p.today || {}, by = t.youByHour || [], typ = t.typicalYou || [], mine = t.you || 0;
   const mx = Math.max(1, ...by, ...typ), now = new Date(), nowH = now.getHours() + now.getMinutes() / 60, d = mine - (t.usualYou || 0), ad = Math.abs(d);
@@ -552,5 +534,4 @@ const todayParts = (p, live) => {
 };
 const TITLE = { when: 'When', what: 'Work', prompts: 'Prompting', tokens: 'Tokens', code: 'Code', models: 'Models', plugins: 'Plugins' };
 globalThis.TeamCards = { presence, ONLINE_MS, todayParts, when, what, prompts, tokens, code, models, plugins, whenLab, none: (id, size) => none(id, TITLE[id] || '', '', '—', '', size) };
-globalThis.PuddleTip = tip;
 document.dispatchEvent(new Event('teamcards'));

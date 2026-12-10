@@ -1,5 +1,5 @@
 const $ = (s, el = document) => el.querySelector(s);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const { esc } = globalThis.PuddleFmt;
 const TOOL = new Proxy({}, { get: (_, id) => globalThis.PuddleAgents.agent(id).short });
 const LOOSE = new Set(['scratch', 'home', 'chats']);
 

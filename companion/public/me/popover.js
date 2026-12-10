@@ -1,5 +1,7 @@
-import { hm, esc } from '/you.js';
+import '/fmt.js';
 import '/person.js';
+
+const { clock: hm, esc } = globalThis.PuddleFmt;
 
 const $ = (s) => document.querySelector(s);
 const inApp = new URLSearchParams(location.search).has('app');

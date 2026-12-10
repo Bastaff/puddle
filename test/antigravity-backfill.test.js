@@ -97,6 +97,7 @@ test('a subagent counts inside the conversation that started it, and a chat with
   makeBackfill(store.db, { home: dir, notify() {}, log() {} }).run();
   const rows = store.db.prepare(`SELECT session_id s, json_extract(attrs_json, '$."agent.id"') id, json_extract(attrs_json, '$."agent.name"') name FROM events WHERE name = 'api_request' ORDER BY ts`).all();
   assert.deepEqual(rows.map((r) => [r.s, r.id, r.name]), [['main', null, null], ['main', 'kid', 'research'], ['loose', null, null]]);
+  assert.deepEqual(store.db.prepare(`SELECT prompt_id FROM events WHERE name = 'api_request' ORDER BY ts`).all().map((r) => r.prompt_id), ['main:p0', 'main:p0', 'loose:p0'], 'a subagent\'s calls belong to the prompt that started it');
   assert.deepEqual(store.db.prepare('SELECT session_id FROM sessions ORDER BY 1').all().map((r) => r.session_id), ['loose', 'main']);
   store.close();
   const { scan } = await import('../companion/scan.js');

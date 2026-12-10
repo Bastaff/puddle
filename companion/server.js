@@ -19,6 +19,7 @@ import { makeAntigravityLimits } from './antigravity-limits.js';
 import { makeCost, noteStop } from './cost.js';
 import { makeTitles } from './titles.js';
 import { startMirror } from './mirror.js';
+import { startPresenceSend, noteTeams } from './presence.js';
 import { makePlan } from './plan.js';
 import { themeRoute } from './theme.js';
 import { planLabel } from '../collector/agents.js';
@@ -41,25 +42,6 @@ export function workFromScan(scan, from) {
   }
   return [...map.values()].map((x) => ({ ...x, minutes: Math.round(x.minutes), ...topConversations(x.conversations) }))
     .sort((a, b) => b.minutes - a.minutes).slice(0, 12);
-}
-
-export function mineFromScan(scan, from, user) {
-  const d = new Date(from), fromDay = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const map = new Map(), recent = [];
-  for (const s of scan.sessions || []) {
-    const name = s.repo || s.folder; if (!name) continue;
-    const days = Object.entries(s.byDay || {}).filter(([k, v]) => k >= fromDay && v > 0);
-    const m = days.reduce((a, [, v]) => a + v, 0);
-    if (m < 0.5) continue;
-    const pr = map.get(name) || { name, repo: Boolean(s.repo), minutes: 0, last: 0, days: new Map() };
-    pr.minutes += m; pr.last = Math.max(pr.last, s.end || 0);
-    for (const [k, v] of days) pr.days.set(k, (pr.days.get(k) || 0) + v);
-    map.set(name, pr);
-    if (m >= 1) recent.push({ user_key: user, session_id: s.id, title: s.title || null, project: name, last: s.end || null, minutes: Math.round(m) });
-  }
-  const projectTime = [...map.values()].sort((a, b) => b.minutes - a.minutes).slice(0, 12)
-    .map((x) => ({ name: x.name, repo: x.repo, minutes: Math.round(x.minutes), last: x.last, byPerson: [[user, Math.round(x.minutes)]], days: [...x.days].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => [k, Math.round(v)]) }));
-  return { projectTime, recent: recent.sort((a, b) => b.last - a.last) };
 }
 
 export function watchClaudePlans(home, record, log = () => {}, wait = 1000) {
@@ -95,7 +77,7 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
   const personal = startPersonal({ home: dir, port: port + 1, log, listen, onData: () => sendSoon(), onError: (k) => errors.note(k), share: (action, body) => cloud.share(action, body),
     shareNext: () => { const on = Date.now() - shareAsk < 120_000; shareAsk = 0; return on; },
     layout: { get: () => cloud.layouts(), set: (b) => cloud.setLayout(b) },
-    site: { sending: () => sending(), update: () => updater.state, install: () => updater.install(), check: () => updater.check(), work: (from) => workFromScan(getScan(), from), mine: (from, user) => mineFromScan(getScan(), from, user), plan: () => labelPlans(plan.latest(), getScan()),
+    site: { sending: () => sending(), update: () => updater.state, install: () => updater.install(), check: () => updater.check(), work: (from) => workFromScan(getScan(), from), plan: () => labelPlans(plan.latest(), getScan()),
       report: {
         async preview() {
           const report = await diagnose({ dir, serviceUrl: serviceUrl(env), scan: getScan(), agents: env.PUDDLE_DEV ? null : keeper.state(), cost: cost.summary(), errors: errors.list(), update: updater.state,
@@ -116,6 +98,7 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
       },
       mac: () => ({ connected: cloud.connected(), email: cloud.email(), website: Boolean(serviceUrl(env)), version: currentVersion(), accounts: (getScan().accounts || []).filter((a) => Object.keys(a.surfaces || {}).length)
         .map(({ tool, kind, org, plan }) => ({ tool, kind, org, plan })) }),
+      contexts: () => Object.fromEntries((getScan().sessions || []).filter((x) => x.id && (x.repo || x.folder)).map((x) => [x.id, { repo: x.repo || null, folder: x.repo ? null : x.folder, title: x.title || null }])),
       projects: () => Object.fromEntries((getScan().sessions || []).filter((x) => x.id && (x.repo || x.folder)).map((x) => [x.id, x.repo || x.folder])), nav: () => cloud.nav(), link: (next) => cloud.dashboardLink(next), signOut: async () => { await cloud.signOut(); fs.rmSync(choicesFile, { force: true }); } } });
   let cached = null, scanning = null;
   const EMPTY = { days: 90, scannedAt: 0, tools: [], plans: [], accounts: [], places: [], sessions: [], daily: [], totals: { sessions: 0, prompts: 0, minutes: 0, activeDays: 0 }, blindSpots: [] };
@@ -171,6 +154,7 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
     });
     if (r?.status === 401 && cloud.connected()) { log('key no longer valid: signing out'); await cloud.signOut({ forget: false }); fs.rmSync(choicesFile, { force: true }); return; }
     if (r?.status >= 500) errors.note('check-in', whyOf(r.status));
+    if (r?.status === 200 && r.data?.teams != null) noteTeams(dir, r.data.teams);
     if (r?.status === 200) await cloud.healKeys().catch((e) => { errors.note('keys'); log(`keys: ${e.message}`); });
   };
   const sync = async () => (closed ? null : Promise.all([checkIn(), cloud.syncContexts(await scanNow()).catch((e) => { errors.note('contexts'); log(`sync: ${e.message}`); })]));
@@ -196,6 +180,7 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
     return id && !['none', 'api-key', 'cloud'].includes(id) ? id : null;
   };
   const mirror = listen ? startMirror({ dir, cloud, log, orgOf }) : null;
+  const presenceSend = listen ? startPresenceSend({ dir, cloud, log, onError: (k, why) => errors.note(k, why) }) : null;
   if (mirror) { sendSoon = mirror.nudge; sending = mirror.progress; }
   for (const t of timers) t.unref?.();
   syncTimer?.unref?.();
@@ -214,7 +199,7 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
       if (url.pathname === '/theme.js') { res.writeHead(200, { 'content-type': TYPES['.js'], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', 'theme.js'))); }
       if (/^\/brand\/[\w-]+\.svg$/.test(url.pathname)) { res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', url.pathname))); }
       if (/^\/vendor\/outfit-[\w-]+\.woff2$/.test(url.pathname)) { res.writeHead(200, { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=604800' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', url.pathname))); }
-      if (['/craft.js', '/you.js', '/teamcards.js', '/board.css', '/cards.css', '/you.css'].includes(url.pathname)) { res.writeHead(200, { 'content-type': TYPES[path.extname(url.pathname)], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', url.pathname.slice(1)))); }
+      if (['/craft.js', '/fmt.js', '/teamcards.js', '/board.css', '/cards.css', '/you.css'].includes(url.pathname)) { res.writeHead(200, { 'content-type': TYPES[path.extname(url.pathname)], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', url.pathname.slice(1)))); }
       if (url.pathname === '/tokens.css') { res.writeHead(200, { 'content-type': TYPES['.css'], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', 'tokens.css'))); }
       if (url.pathname === '/squircle.js') { res.writeHead(200, { 'content-type': TYPES['.js'], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', 'squircle.js'))); }
       if ((url.pathname === '/api/statusline' || url.pathname === '/api/plan') && req.method === 'POST') {
@@ -233,7 +218,6 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
         const m = Math.round((t.activeSeconds || 0) / 60);
         return json(res, 200, { ...t, minutes: m, label: `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}` });
       }
-      if (url.pathname === '/api/highlights') return json(res, 200, await personal.highlightData(Number(url.searchParams.get('tz')) || 0));
       if (url.pathname.startsWith('/api/card/') && req.method === 'GET') {
         const r = await fetch(`http://127.0.0.1:${port + 1}${url.pathname}${url.search}`).catch(() => null);
         res.writeHead(r?.status || 502, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -367,7 +351,7 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
     server.on('error', (e) => { if (e.code === 'EADDRINUSE') { log(`Port ${port} is busy — the companion preview is probably already running at http://127.0.0.1:${port}`); process.exit(1); } throw e; });
     server.listen(port, '127.0.0.1', () => log(`Puddle companion preview: http://127.0.0.1:${port}`));
   }
-  return { server, personal, cloud, checkIn, forwarder, ingest, close: () => { closed = true; forwarder.close(); codexLimits.close(); agLimits.close(); scanner.close(); clearInterval(syncTimer); for (const t of timers) clearTimeout(t); mirror?.stop(); cost.close(); plan.close(); planWatch?.close(); titles.close(); server.close(); personal.close(); } };
+  return { server, personal, cloud, checkIn, forwarder, ingest, close: () => { closed = true; forwarder.close(); codexLimits.close(); agLimits.close(); scanner.close(); clearInterval(syncTimer); for (const t of timers) clearTimeout(t); mirror?.stop(); presenceSend?.stop(); cost.close(); plan.close(); planWatch?.close(); titles.close(); server.close(); personal.close(); } };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

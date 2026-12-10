@@ -14,7 +14,7 @@
   const top = Object.assign(document.createElement('div'), { className: 'top' });
   bar.before(top); top.append(bar);
   const helper = /^http:\/\/127\.0\.0\.1:\d+$/.test(location.origin);
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const { esc } = globalThis.PuddleFmt;
   const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
   const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search);
 
@@ -33,7 +33,6 @@
     grid: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="11" height="8" rx="2.4"/><rect x="16" y="3" width="5" height="8" rx="2" opacity=".55"/><rect x="3" y="13" width="5" height="8" rx="2" opacity=".55"/><rect x="10" y="13" width="11" height="8" rx="2.4"/></svg>',
     gear: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(0 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(45 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(90 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(135 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(180 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(225 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(270 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(315 12 12)"/><path fill-rule="evenodd" d="M12 4.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15Zm0 4.4a3.1 3.1 0 1 0 0 6.2 3.1 3.1 0 0 0 0-6.2Z"/></svg>',
   };
-  globalThis.PUDDLE_GEAR = I.gear;
 
   const has = { share: page === 'me', demo: page === 'team', arrange: dash, learn: dash, sound: page === 'team', range: dash };
   const rangeNow = (() => { try { const r = page === 'team' ? JSON.parse(store.get('cu2') || '{}').range || '7d' : (sessionStorage.getItem('pv-range') || '7d'); return r === 'today' ? '7d' : r; } catch { return '7d'; } })();
@@ -100,7 +99,7 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
   document.addEventListener('pointerdown', (e) => { if (openPop && !openPop.panel.contains(e.target) && !openPop.btn.contains(e.target)) closePop(); });
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && openPop) closePop(true); });
 
-  function teamMenu(teams, d) {
+  function teamMenu(teams) {
     const menu = Object.assign(document.createElement('div'), { className: 'place-menu', role: 'menu' });
     const search = teams.length >= 8;
     menu.innerHTML = `${search ? '<input class="pm-find" type="search" placeholder="Find a team" aria-label="Find a team">' : ''}
@@ -125,7 +124,7 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
     else if (d && d.signedOut && d.signIn) html += `<a href="${esc(d.signIn)}" data-k="signin" class="add" title="Sign in to start or join a team">+ Team</a>`;
     else if (d && !d.signedOut) html += link(site('/team/new'), '+ Team', 'start', 'add', 'Start a team');
     nav.innerHTML = html;
-    const caret = nav.querySelector('.caret'); if (caret) popup(caret, () => teamMenu(teams, d));
+    const caret = nav.querySelector('.caret'); if (caret) popup(caret, () => teamMenu(teams));
     paintOffline();
     fit();
     if (trailOn) paintTrail();

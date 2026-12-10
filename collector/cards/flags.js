@@ -8,7 +8,9 @@ const DAY = 864e5;
 export default {
   name: 'flags',
   reader: true,
-  async read(S, q, read) {
+  async read(S, q0, read) {
+    const only = q0.team ? new Set(q0.members || []) : null;
+    const q = only ? { ...q0, members: q0.team, where: (alias) => q0.whereFor({ ...q0, members: q0.team }, alias) } : q0;
     const now = q.now ?? Date.now(), tz = q.tz || 0;
     const users = q.members || (q.user ? [q.user] : null);
     const [ctxCard, tot, usual, tools, errs, pr, lim, ppl, times, verRows, streaks, fb] = await Promise.all([
@@ -28,7 +30,7 @@ export default {
     const rereads = [...PR.values()].map((p) => p.tasks).filter((x) => x && x.mainCalls >= 50).map((x) => x.rereadPerCall).sort((a, b) => a - b);
     const fbOf = (u, k) => fb.find((r) => r.user_key === u && r.kind === k);
     const who = new Set([...T.keys(), ...L.keys()]);
-    return { people: [...who].map((k) => {
+    return { people: [...who].filter((k) => !only || only.has(k)).map((k) => {
       const row = T.get(k) || {}, mine = TL.get(k)?.toolStats || [], asks = TL.get(k)?.asksBy || [], e = E.get(k) || {}, plan = L.get(k) || {};
       const ref = (tool) => { const t = teamTool.get(tool) || { calls: 0, fails: 0 }, me = mine.find((x) => x.tool === tool) || { calls: 0, fails: 0 }; return ((t.fails - me.fails) + 20 * DEFAULT_FAIL[catOf(tool)]) / ((t.calls - me.calls) + 20); };
       const u = U.get(k), usualRow = u ? { tokens: u.tokens, prompts: u.prompts, days: u.activeDays } : undefined;

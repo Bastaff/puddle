@@ -1,4 +1,4 @@
-import { QUARTER } from '../rollup.js';
+import { QUARTER, bucketRuns } from '../rollup.js';
 import tokens from './tokens.js';
 import totals from './totals.js';
 import models from './models.js';
@@ -86,10 +86,7 @@ export async function refreshCards(S, keys, cards = CARDS) {
     const part = keys.slice(i, i + 200), want = new Set(part.map(kKey));
     const ses = part.filter((k) => k.session_id != null), usr = part.filter((k) => k.session_id == null);
     const events = [];
-    if (ses.length) {
-      const lo = Math.min(...ses.map((k) => k.bucket)), hi = Math.max(...ses.map((k) => k.bucket)) + QUARTER, ids = [...new Set(ses.map((k) => k.session_id))];
-      events.push(...await S.all(`SELECT * FROM events WHERE session_id IN (${ids.map(() => '?').join(', ')}) AND ts >= ? AND ts < ? ORDER BY ts, id`, [...ids, lo, hi]));
-    }
+    for (const r of bucketRuns(ses)) events.push(...await S.all(`SELECT * FROM events WHERE session_id = ? AND ts >= ? AND ts < ? ORDER BY ts, id`, [r.sid, r.from, r.to]));
     for (const k of usr) events.push(...await S.all(`SELECT * FROM events WHERE session_id IS NULL AND user_key ${isNot(S)} ? AND ts >= ? AND ts < ? ORDER BY ts, id`, [k.user_key, k.bucket, k.bucket + QUARTER]));
     const groups = [...groupByKey(events)].filter(([k]) => want.has(k)).map(([, g]) => g);
     const del = part.map((k) => (k.session_id != null ? '(session_id = ? AND bucket = ?)' : `(session_id IS NULL AND user_key ${isNot(S)} ? AND bucket = ?)`)).join(' OR ');

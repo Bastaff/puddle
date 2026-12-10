@@ -8,14 +8,14 @@ import { makeQueries, parseFilters, planNow } from '../collector/queries.js';
 import { makeBackfill, LOG_FOLDERS } from '../collector/backfill.js';
 import { backfillThread } from '../collector/backfill-thread.js';
 import { meThread } from './me-thread.js';
-import { makeSaved } from './saved-answers.js';
+import { watchLocks } from '../collector/lock-watch.js';
 import { themeRoute, readTheme } from './theme.js';
+import { startPresence, presenceRoute, presenceTable } from './presence.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'collector', 'public');
 const ME = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public', 'me');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' };
 
-export { highlights } from './me-answers.js';
 
 const PERF_KEYS = { t: 'number', view: 'string', run: 'string', kind: 'string', label: 'string', ms: 'number', kb: 'number', at: 'number', ttfb: 'number', from: 'string', crossed: 'boolean' };
 async function perfRoute(req, res, home) {
@@ -41,13 +41,16 @@ export function startPersonal({ home, port = 4601, log = () => {}, listen = true
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   const store = openDb(path.join(home, 'personal.db'));
   for (const f of ['personal.db', 'personal.db-wal', 'personal.db-shm']) try { fs.chmodSync(path.join(home, f), 0o600); } catch {}
+  watchLocks(store.db, { log, who: 'helper' });
   const q = makeQueries(store.db);
   const clients = new Set();
   let pending = null;
-  let version = 0, saved = null;
-  const notify = () => { version++; saved?.changed(); try { onData(); } catch {} if (pending) return; pending = setTimeout(() => { pending = null; for (const r of clients) r.write(`event: update\ndata: ${Date.now()}\n\n`); }, 500); };
+  const notify = () => { try { onData(); } catch {} if (pending) return; pending = setTimeout(() => { pending = null; for (const r of clients) r.write(`event: update\ndata: ${Date.now()}\n\n`); }, 500); };
+  presenceTable(store.db);
+  const presence = listen ? startPresence({ dir: home, db: store.db, log }) : null;
   const local = makeBackfill(store.db, { home, notify, log });
   local.startup();
+  store.db.exec('PRAGMA busy_timeout = 0');
   let soon = null, settle = null;
   const thread = backfillThread({ file: path.join(home, 'personal.db'), home, notify, log, onStatus: (st) => {
     if (st.error) onError('backfill');
@@ -66,12 +69,8 @@ export function startPersonal({ home, port = 4601, log = () => {}, listen = true
   for (const t of [every, ping]) t.unref?.();
 
   const me = meThread({ file: path.join(home, 'personal.db'), log });
-  saved = makeSaved({ dir: path.join(home, 'answers'), compute: (job) => me.ask(job), version: () => version, log,
-    onFresh: () => { for (const r of clients) r.write(`event: update\ndata: ${Date.now()}\n\n`); } });
-  const answer = async (key, job) => { const e = await saved.get(key, job); return { r: e.body == null ? null : JSON.parse(e.body), stale: e.stale ? Math.round((Date.now() - e.at) / 1000) : 0 }; };
-  const highlightData = async (tz) => (await answer(`highlights|${tz}`, { kind: 'highlights', tz })).r;
-  const todayData = async (tz) => (await answer(`today|${tz}|${new Date().toDateString()}`, { kind: 'today', tz, version })).r;
-  const rhythmData = async (tz) => (await answer(`rhythm|${tz}`, { kind: 'rhythm', tz, version })).r;
+  fs.rm(path.join(home, 'answers'), { recursive: true, force: true }, () => {});
+  const todayData = (tz) => me.ask({ kind: 'today', tz });
 
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
   const quick = (p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 5000).unref?.())]);
@@ -112,6 +111,7 @@ fetch('/api/app-signout', { method: 'POST', headers: { 'x-puddle': '1' } }).then
       if (/^\/__(joule|puddle)\//.test(p)) { res.writeHead(204); return res.end(); }
       if (p === '/api/perf' && req.method === 'POST') return perfRoute(req, res, home);
       if (p === '/api/theme') return themeRoute(req, res, home, json);
+      if (p === '/api/presence') return presenceRoute(req, res, home, json, (st) => { if (st.on) presence?.sample(); });
       if (p === '/go') {
         let to = url.searchParams.get('to') || '/';
         if (to === 'team') {
@@ -145,7 +145,10 @@ fetch('/api/app-signout', { method: 'POST', headers: { 'x-puddle': '1' } }).then
       if (p === '/api/flag-feedback') {
         if (!trusted(req)) return json(res, 403, { error: 'forbidden' });
         let b = ''; for await (const c of req) b += c;
-        return store.addFeedback(JSON.parse(b || '{}')) ? json(res, 200, { ok: true }) : json(res, 400, {});
+        for (let i = 0; ; i++) {
+          try { return store.addFeedback(JSON.parse(b || '{}')) ? json(res, 200, { ok: true }) : json(res, 400, {}); }
+          catch (e) { if (i >= 40 || !/locked|busy/i.test(`${e.message} ${e.errstr || ''}`)) throw e; await new Promise((r) => setTimeout(r, 250)); }
+        }
       }
       if (p === '/api/mac') return site?.mac ? json(res, 200, site.mac()) : json(res, 404, { error: 'not available' });
       if ((p === '/api/report/preview' || p === '/api/report/send') && req.method === 'POST') {
@@ -175,31 +178,15 @@ fetch('/api/app-signout', { method: 'POST', headers: { 'x-puddle': '1' } }).then
         if (p.startsWith('/api/card/')) {
           const name = p.slice(10), user = url.searchParams.get('user');
           if (name === 'limits') { const pl = site?.plan ? planNow(Object.values(site.plan())) : null; return json(res, 200, { people: pl ? [{ user_key: null, plan: pl, five_pct: pl.five_pct, week_pct: pl.week_pct }] : [] }); }
-          if (name === 'work') return json(res, 200, site?.mine ? site.mine(f.from, user) : { projectTime: [], recent: [] });
           const sp = new URLSearchParams(url.searchParams); sp.sort();
-          const r = await me.ask({ kind: 'card', name, search: sp.toString(), tz, user, projects: name === 'lines' && site?.projects ? site.projects() : null });
+          const r = await me.ask({ kind: 'card', name, search: sp.toString(), tz, user, projects: name === 'lines' && site?.projects ? site.projects() : null, contexts: name === 'work' ? (site?.contexts ? site.contexts() : {}) : null });
           return r?.building ? json(res, 503, { building: true }) : r ? json(res, 200, r) : json(res, 404, { error: 'not found' });
         }
         switch (p) {
           case '/api/live': return json(res, 200, { ...(await q.live(f)), health: { ...(await q.health()), recovery: backfill.status(), demo: false, hosted: true } });
-          case '/api/team': return json(res, 200, (await q.team({ ...f, user: null }, tz)));
           case '/api/catchup': { const rd = thread.reading(); return json(res, 200, { reading: rd && rd.total >= 10e6 ? rd : null, sending: site?.sending?.() || null }); }
-          case '/api/person': {
-            const sp = new URLSearchParams(url.searchParams); sp.sort();
-            const projects = site?.projects ? site.projects() : null;
-            const { r, stale } = await answer(`person|${sp}`, { kind: 'person', search: sp.toString(), tz, user: url.searchParams.get('user'), projects });
-            if (!r) return json(res, 404, { error: 'not found' });
-            if (site?.work) r.projects = site.work(f.from);
-            if (site?.mine && !r.projectTime?.length && !r.recent?.length) Object.assign(r, site.mine(f.from, r.person?.user_key));
-            const pl = site?.plan ? planNow(Object.values(site.plan())) : null;
-            if (pl) Object.assign(r.person, { plan: pl, five_pct: pl.five_pct, week_pct: pl.week_pct });
-            res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', ...(stale ? { 'x-puddle-stale': String(stale), 'access-control-expose-headers': 'x-puddle-stale' } : {}) });
-            return res.end(JSON.stringify(r));
-          }
           case '/api/events': return json(res, 200, (await q.feed(f, Math.min(1000, Number(url.searchParams.get('limit')) || 100))));
-          case '/api/highlights': return json(res, 200, await highlightData(tz));
           case '/api/today': return json(res, 200, await todayData(tz));
-          case '/api/me/rhythm': return json(res, 200, await rhythmData(tz));
           case '/api/export.csv': {
             const rows = (await q.exportEvents(f)), cols = rows.length ? Object.keys(rows[0]) : [];
             const cell = (v) => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
@@ -224,5 +211,5 @@ fetch('/api/app-signout', { method: 'POST', headers: { 'x-puddle': '1' } }).then
     server.on('error', (e) => log(e.code === 'EADDRINUSE' ? `Port ${port} is busy: the personal dashboard is probably already running` : e.message));
     server.listen(port, '127.0.0.1', () => log(`Puddle · Me: http://127.0.0.1:${port}`));
   }
-  return { server, store, backfill, highlightData, todayData, rhythmData, close() { clearTimeout(first); clearTimeout(soon); clearTimeout(settle); clearInterval(every); for (const w of watchers.values()) w.close(); clearInterval(ping); local.stop(); thread.close(); me.close(); saved.close(); server.close(); try { store.close(); } catch {} } };
+  return { server, store, backfill, todayData, close() { presence?.stop(); clearTimeout(first); clearTimeout(soon); clearTimeout(settle); clearInterval(every); for (const w of watchers.values()) w.close(); clearInterval(ping); local.stop(); thread.close(); me.close(); server.close(); try { store.close(); } catch {} } };
 }

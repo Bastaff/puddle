@@ -160,7 +160,7 @@ const LEARN = (() => {
     }
     return `<b>${esc(n)}</b> is a tool Claude used. Tools are the actions Claude can take, like reading a file or running a command.`;
   }
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const { esc } = globalThis.PuddleFmt;
 
   let on = false;
   try { on = localStorage.getItem('cu-learn') === '1'; } catch {}

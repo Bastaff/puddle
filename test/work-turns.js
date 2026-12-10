@@ -7,4 +7,4 @@ export const turns = (sid, t0, n, { gap = 7 * M, user = 'u1' } = {}) => Array.fr
     eventRow('api_request', t + 2 * M, { ...p, model: 'claude-sonnet-5-5', input_tokens: 100, output_tokens: 20 }),
     eventRow('tool_result', t + 4 * M, { ...p, tool_name: 'Bash', success: 'true', duration_ms: 60_000 })];
 }).flat();
-export const expected = { agent: 12 * 4, you: 11 * 3 };
+export const expected = { agent: 12 * 3, you: 5 + 11 * 3 };

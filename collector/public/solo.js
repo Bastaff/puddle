@@ -1,26 +1,20 @@
 import { K } from '/craft.js';
-import { esc } from '/you.js';
-import { CAT, FLAG_IC } from '/person.js';
+import '/fmt.js';
+import { CAT } from '/person.js';
+import '/look.js';
 
 
-const nf = (n) => new Intl.NumberFormat().format(Math.round(n || 0));
-const hm = (m) => `${Math.floor((m || 0) / 60)}:${String(Math.round((m || 0) % 60)).padStart(2, '0')}`;
-const sev = (v) => (v >= 95 ? 'var(--critical)' : v >= 80 ? 'var(--warn)' : 'var(--s1)');
+const { esc, num: nf, clock: hm } = globalThis.PuddleFmt;
 const at = (t) => (t ? new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '');
-const ago = (ms) => (ms < 3600_000 ? `${Math.max(1, Math.round(ms / 60_000))}m` : ms < 86400_000 ? `${Math.round(ms / 3600_000)}h` : `${Math.round(ms / 86400_000)}d`);
+const ago = (ms) => globalThis.PuddleFmt.ago(Date.now() - Math.max(ms, 60_000));
 const track = (v, c) => `<em class="tw-bar tw-track"><span style="width:${Math.max(2, Math.min(100, v || 0))}%"><i style="flex:1;background:${c}"></i></span></em>`;
 const row = (name, bar, val) => `<div class="tw-row"><span class="tw-nm">${name}</span>${bar}<b>${val}</b></div>`;
 const muted = (t) => ` <small class="so-m">${t}</small>`;
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-export const FLAG_LABEL = { quiet: 'Gone quiet', failures: 'Actions failing', broken: 'Tool broken', stuck: 'Going in circles', hook: 'Hook erroring', ratelimit: 'Rate limited', auth: 'Login refused', limit: 'Plan almost used up', friction: 'Approves by hand a lot', rejects: 'Says no often', context: 'Memory fills up', heavy: 'Token use spiked', version: 'Old Claude Code', subagents: 'Costly sub-agents', longconvos: 'Long conversations', oldkey: 'Activity delayed', offline: 'Puddle offline', app: 'Old Puddle', statusline: 'Status line missing', limits: 'No limit reading', titles: 'Missing titles', macerrors: 'Puddle errors' };
+const { IC: FLAG_IC, LABEL: FLAG_LABEL, sev, plans: planList, order } = globalThis.PuddleLook;
 
-const planList = (P) => (P?.plan && !P.plan.stale ? (P.plan.agents?.length ? P.plan.agents : [P.plan]) : []);
-const flagsOf = (P) => {
-  const f = [...(P?.flags || [])];
-  const rank = { warn: 0, info: 1 };
-  return f.sort((a, b) => (Boolean(a.acknowledged) - Boolean(b.acknowledged)) || (rank[a.level] ?? 1) - (rank[b.level] ?? 1));
-};
+const flagsOf = (P) => order(P?.flags || []);
 const evidence = (x) => {
   const e = x.evidence || {}, pc = (a, b) => `${Math.round((a / Math.max(1, b)) * 100)}%`;
   switch (x.kind) {
@@ -57,7 +51,7 @@ export const SOLO = {
         hover(i, () => `<b>${pad(h)}:00–${pad((h + 1) % 24)}:00</b>` + rows([['Today', h > nowH ? 'later today' : `${hm(by[h] || 0)} h`, 'var(--s2)'], ['Usual day', `${hm(typ[h] || 0)} h`]]));
       }
       const now = card.querySelector('.pv-day em');
-      if (now) hover(now, () => { const since = p.now?.lastTs ? Date.now() - p.now.lastTs : Infinity, seen = p.now?.everTs || p.lastActive;
+      if (now) hover(now, () => { const { kind } = globalThis.TeamCards.presence(p), since = p.now?.lastTs ? Date.now() - p.now.lastTs : Infinity, seen = p.now?.everTs || p.lastActive;
         return `<b>${kind === 'work' ? 'Working now' : kind !== 'off' ? `Idle for ${ago(since)}` : seen ? `Last active ${ago(Date.now() - seen)} ago` : 'No activity yet'}</b>`; });
     },
   },
@@ -82,7 +76,7 @@ export const SOLO = {
   flags: {
     html({ p, period, rate, size }) {
       const f = flagsOf(p);
-      if (!f.length) return `<section class="card issues so-issues clear" data-sz="${size}" data-learn="pv:flags"><h2 class="sr-only">Needs a look</h2><p class="cr-big at-big">✓<span class="cr-per">all clear</span></p></section>`;
+      if (!f.length) return `<section class="card issues so-issues clear" data-sz="${size}" data-learn="pv:flags"><h2 class="sr-only">Needs a look</h2><p class="cr-big at-big">${globalThis.PuddleLook.head(0, 0, 0)}</p></section>`;
       const open = f.filter((x) => !x.acknowledged), warn = open.filter((x) => x.level === 'warn').length;
       const items = f.map((x) => {
         const e = evidence(x), lab = FLAG_LABEL[x.kind] || x.kind;
@@ -90,9 +84,9 @@ export const SOLO = {
         return `<li class="att so-at ${x.level}${x.acknowledged ? ' ack' : ''}" data-k="${esc(x.kind)}" data-learn="flag:${esc(x.kind)}"><span class="att-ic" aria-hidden="true">${FLAG_IC[x.kind] || '•'}</span>
           <span class="so-att"><b><span>${esc(lab)}</span>${x.at ? `<time class="so-when" datetime="${new Date(x.at).toISOString()}" title="${esc(new Date(x.at).toLocaleString())}">${ago(Math.max(0, Date.now() - x.at))}</time>` : ''}</b>${size === 's' ? '' : `<small>${esc(text)}</small>`}</span>
           ${size === 's' ? '' : e ? `<span class="so-ev"><b>${esc(e[0])}</b><small>${esc(e[1])}</small></span>` : '<span class="so-ev"></span>'}
-          ${rate ? `<span class="att-fb">${x.acknowledged ? '<button data-v="undo" title="Undo">✓ noted</button>' : '<button data-v="yes" title="Useful, keep it" aria-label="Useful">✓</button><button data-v="no" title="Not an issue, hide for 14 days" aria-label="Not an issue">✕</button>'}</span>` : ''}</li>`;
+          ${rate ? `<span class="att-fb">${globalThis.PuddleLook.rate(x.acknowledged)}</span>` : ''}</li>`;
       }).join('');
-      return `<section class="card issues so-issues" data-sz="${size}" data-learn="pv:flags"><h2 class="sr-only">Needs a look</h2><p class="cr-big at-big">${open.length || f.length}<span class="cr-per">${warn ? `${warn} urgent` : open.length ? 'to look at' : 'noted'}</span></p><ul class="attention so-list">${items}</ul></section>`;
+      return `<section class="card issues so-issues" data-sz="${size}" data-learn="pv:flags"><h2 class="sr-only">Needs a look</h2><p class="cr-big at-big">${globalThis.PuddleLook.head(open.length, warn, f.length)}</p><ul class="attention so-list">${items}</ul></section>`;
     },
     draw(card, ctx, { hover, rows }) {
       const l = card.querySelector('.so-list');
@@ -112,8 +106,8 @@ export const SOLO = {
         const tally = () => {
           const left = [...card.querySelectorAll('.so-at')].filter((y) => !y.classList.contains('gone')), open = left.filter((y) => !y.classList.contains('ack')), warn = open.filter((y) => y.classList.contains('warn')).length;
           const big = card.querySelector('.at-big');
-          if (!left.length) { card.classList.add('clear'); card.querySelector('.so-list')?.remove(); if (big) big.innerHTML = '✓<span class="cr-per">all clear</span>'; return; }
-          if (big) big.innerHTML = `${open.length || left.length}<span class="cr-per">${warn ? `${warn} urgent` : open.length ? 'to look at' : 'noted'}</span>`;
+          if (!left.length) { card.classList.add('clear'); card.querySelector('.so-list')?.remove(); }
+          if (big) big.innerHTML = globalThis.PuddleLook.head(open.length, warn, left.length);
         };
         if (v === 'no') setTimeout(() => { li.remove(); tally(); }, 260); else { li.classList.toggle('ack', v === 'yes'); tally(); }
         ctx.reload?.();
@@ -155,9 +149,9 @@ export const SOLO = {
       const list = [
         fr != null && ['Steps failing', fr * 100, `${Math.round(fr * 100)}%${muted('· about 6% is normal')}`, fr > 0.1 ? 'var(--warn)' : 'var(--s1)'],
         c.sessions && ['Context, usual', c.typical || 0, `${c.typical ?? '—'}%${muted(`· max ${c.max ?? '—'}%`)}`, 'var(--s1)'],
-        c.sessions && ['Squeezed', Math.min(100, ((p.compactions || 0) / Math.max(1, c.sessions)) * 100), `${nf(p.compactions)}${muted(`· in ${nf(c.sessions)} chats`)}`, 'var(--s1)'],
+        c.sessions && ['Squeezed', Math.min(100, ((p.compactions || 0) / Math.max(1, c.sessions)) * 100), `${nf(p.compactions)}${muted(`· in ${nf(p.sessions || c.sessions)} chats`)}`, 'var(--s1)'],
       ].filter(Boolean);
-      const big = w ? (w >= 60_000 ? `${Math.floor(w / 6e4)}m ${Math.round((w % 6e4) / 1000)}s` : `${Math.round(w / 1000)}s`) : '—';
+      const ws = Math.round((w || 0) / 1000), big = w ? (ws >= 60 ? `${Math.floor(ws / 60)}m ${ws % 60}s` : `${ws}s`) : '—';
       return K.shell('friction', '', period, big, w ? 'usual wait for the agent per prompt' : '', `<div class="tw-rows">${list.map(([n, v, t, c2]) => row(n, track(v, c2), t)).join('')}</div>`, '', size);
     },
   },

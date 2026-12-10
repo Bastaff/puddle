@@ -1,11 +1,11 @@
 (async () => {
   const $ = (s) => document.querySelector(s);
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const { esc } = globalThis.PuddleFmt;
   const site = (to) => `/go?to=${encodeURIComponent(to)}`;
   const app = `http://127.0.0.1:${Number(location.port) - 1}/?app`;
   const srow = (title, sub, acts = '') => `<div class="srow"><div class="txt"><b>${title}</b>${sub ? `<span class="muted">${sub}</span>` : ''}</div>${acts ? `<div class="acts">${acts}</div>` : ''}</div>`;
-  const [mac, nav] = await Promise.all([fetch('/api/mac').then((r) => r.json()).catch(() => ({ accounts: [] })),
-    fetch('/api/site-nav').then((r) => r.json()).catch(() => ({ teams: [] }))]);
+  const [mac, nav, presence] = await Promise.all([fetch('/api/mac').then((r) => r.json()).catch(() => ({ accounts: [] })),
+    fetch('/api/site-nav').then((r) => r.json()).catch(() => ({ teams: [] })), fetch('/api/presence').then((r) => r.json()).catch(() => null)]);
   const teams = mac.connected ? nav.teams || [] : [];
 
   globalThis.PuddleBar?.nav(mac.connected ? nav : { teams: [], signedOut: true });
@@ -13,6 +13,10 @@
     ${mac.connected ? `<small>Teams</small>${teams.map((t) => `<a href="${site(`/settings/team/${t.id}`)}">${esc(t.name)}<span class="role">${t.owner ? 'owner' : 'member'}</span></a>`).join('')}
     <a href="${site('/team/new')}" class="new">+ New team</a>` : ''}`;
 
+  function presenceSay(p) {
+    const what = 'Your time counts the minutes you were at the keyboard between an answer and your next prompt';
+    return p.team && !p.set ? `${what}. On for teams` : what;
+  }
   const who = (a) => (a.kind === 'unknown' ? 'Other account' : `${esc(a.org || a.plan || '')} · ${a.kind === 'work' ? 'work' : a.kind === 'personal' ? 'personal' : 'API'}`);
   const ico = (tool) => { const a = globalThis.PuddleAgents?.agent(tool); return a ? `<span class="ico ${a.ico}">${a.letter}</span>` : ''; };
   $('#mac').innerHTML = `<div class="head"><h1>This Mac</h1></div>
@@ -24,6 +28,9 @@
     <section class="card">${(mac.accounts || []).map((a) => `<div class="srow"><div class="txt mac-acct">${ico(a.tool)}<span><b>${esc(globalThis.PuddleAgents?.agent(a.tool)?.short || a.tool)}</b><span class="muted">${who(a)}</span></span></div></div>`).join('')
       || srow('Nothing yet', 'No Claude Code or Codex use found on this Mac yet')}</section>
     <p class="muted small">Claude Code and Codex on this Mac. Chats and Cowork in the Claude app aren't counted.</p>
+    ${presence ? `<h2>Work time</h2>
+    <section class="card"><label class="srow switch"><div class="txt"><b>Record work time more accurately</b><span class="muted" id="pres-say">${presenceSay(presence)}</span></div>
+      <div class="acts"><input type="checkbox" class="toggle" id="pres" ${presence.on ? 'checked' : ''} aria-label="Record work time more accurately"></div></label></section>` : ''}
     ${mac.connected ? `<h2>Join a team</h2>
     <section class="card"><form class="srow" id="join"><div class="txt"><b>Invite link</b><span class="muted">Paste the link you were sent; the team then sees your time, tokens, tools and projects, your earlier work included</span></div>
       <div class="acts"><input type="text" id="link" placeholder="https://…/join/…" autocomplete="off" required><button class="btn2">Join</button></div></form></section>
@@ -38,6 +45,12 @@
       <div class="srow"><p class="muted txt" id="rp-say" role="status"></p><div class="acts"><button class="btn2" id="rp-send">Send</button></div></div>
     </form></section>`;
   $('#mac').setAttribute('aria-busy', 'false');
+  $('#pres')?.addEventListener('change', async (e) => {
+    const box = e.currentTarget; box.disabled = true;
+    const p = await fetch('/api/presence', { method: 'POST', headers: { 'x-puddle': '1', 'content-type': 'application/json' }, body: JSON.stringify({ on: box.checked }) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (p) { box.checked = p.on; $('#pres-say').textContent = presenceSay(p); } else box.checked = !box.checked;
+    box.disabled = false;
+  });
   const post = (u) => fetch(u, { method: 'POST', headers: { 'x-puddle': '1' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const showUpdate = (u, asked) => {
     const say = $('#upd-say'), acts = $('#upd-row .acts');

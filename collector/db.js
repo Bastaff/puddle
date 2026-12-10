@@ -51,6 +51,7 @@ CREATE INDEX IF NOT EXISTS statusline_ts ON statusline_samples(ts);
 CREATE INDEX IF NOT EXISTS statusline_session ON statusline_samples(session_id, ts);
 CREATE TABLE IF NOT EXISTS excluded_sessions (session_id TEXT PRIMARY KEY, reason TEXT, added ${BIG});
 CREATE TABLE IF NOT EXISTS flag_feedback (id ${ID}, ts ${BIG} NOT NULL, user_key TEXT, kind TEXT, verdict TEXT, text TEXT);
+CREATE TABLE IF NOT EXISTS presence_min (user_key TEXT NOT NULL DEFAULT '', minute ${BIG} NOT NULL, present ${BIG} NOT NULL, PRIMARY KEY (user_key, minute));
 DROP TABLE IF EXISTS plan_usage;
 CREATE TABLE IF NOT EXISTS plan_limits (
   user_key TEXT NOT NULL, agent TEXT NOT NULL, org_hash TEXT NOT NULL DEFAULT '', five_pct ${REAL}, five_reset ${BIG}, week_pct ${REAL}, week_reset ${BIG},

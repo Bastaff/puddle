@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const ctx = { localStorage: { getItem: () => null, setItem() {} } };
+vm.runInNewContext(fs.readFileSync(new URL('../collector/public/fmt.js', import.meta.url), 'utf8'), ctx);
 vm.runInNewContext(fs.readFileSync(new URL('../collector/public/learn.js', import.meta.url), 'utf8') + '\nthis.LEARN = LEARN;', ctx);
 const { LEARN } = ctx;
 

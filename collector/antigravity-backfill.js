@@ -83,15 +83,19 @@ function modelEffort(model) {
   return m ? m[1] : null;
 }
 
+const AG_KNOWN = new Set(['USER_INPUT', 'PLANNER_RESPONSE', 'GENERIC', 'ERROR_MESSAGE', 'SYSTEM_MESSAGE']);
+let onAgUnseen = () => {};
+export const watchAntigravityUnseen = (f) => { onAgUnseen = f; };
+
 export function parseAntigravityTranscript(text, { sessionId, entrypoint = 'antigravity-app', fullText = null } = {}) {
-  const out = { session: { id: sessionId, entrypoint }, prompts: [], reqs: [], steps: [], lines: [] };
+  const out = { session: { id: sessionId, entrypoint }, prompts: [], reqs: [], steps: [], lines: [], errors: [], interrupts: [] };
   if (!sessionId || !text) return out;
   const fullLines = fullText ? fullText.split('\n') : null;
   const lines = text.split('\n');
   let lastLine = -1;
   for (let i = lines.length - 1; i >= 0 && lastLine < 0; i--) if (lines[i].trim()) lastLine = i;
   let lastPromptId = null;
-  let pendingSteps = [];
+  let pendingSteps = [], prevTs = null, plannerTs = null, ran = 0;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -99,8 +103,10 @@ export function parseAntigravityTranscript(text, { sessionId, entrypoint = 'anti
     let r; try { r = JSON.parse(line); } catch { continue; }
     const ts = Date.parse(r.created_at);
     if (!ts) continue;
+    if (r.type && !AG_KNOWN.has(r.type)) onAgUnseen(`antigravity type ${r.type}`);
     const idx = r.step_index ?? i;
     const key = (k, sub = '') => `ag:${sessionId}:${k}:${idx}${sub}`;
+    const before = prevTs; prevTs = ts;
 
     if (r.type === 'USER_INPUT') {
       let len = typeof r.content === 'string' ? r.content.length : 0;
@@ -112,12 +118,13 @@ export function parseAntigravityTranscript(text, { sessionId, entrypoint = 'anti
       }
       const id = `${sessionId}:p${idx}`;
       lastPromptId = id;
-      out.prompts.push({ key: key('up'), ts, length: len, id });
+      out.prompts.push({ key: key('up'), ts, length: len, id, source: r.source === 'USER_EXPLICIT' ? 'typed' : 'other' });
       continue;
     }
 
     if (r.type === 'PLANNER_RESPONSE') {
-      pendingSteps = [];
+      pendingSteps = []; plannerTs = ts; ran = 0;
+      if (r.status === 'CANCELED') out.interrupts.push({ key: key('in'), ts });
       const open = i >= lastLine && !(r.status === 'DONE' && !(r.tool_calls || []).length);
       if (r.input_tokens != null || r.output_tokens != null || r.cache_read_tokens != null) {
         out.reqs.push({
@@ -130,6 +137,7 @@ export function parseAntigravityTranscript(text, { sessionId, entrypoint = 'anti
           cacheWrite: 0,
           output: Number(r.output_tokens) || 0,
           prompt_id: lastPromptId,
+          ms: before != null && ts >= before ? ts - before : null,
           open,
         });
       }
@@ -163,6 +171,12 @@ export function parseAntigravityTranscript(text, { sessionId, entrypoint = 'anti
       continue;
     }
 
+    if (r.type === 'GENERIC' && plannerTs != null && ran < pendingSteps.length) {
+      const st = pendingSteps[ran++];
+      if (ts >= plannerTs) st.ms = ts - plannerTs;
+      if (r.status === 'CANCELED') st.interrupted = true;
+    }
+    if (r.type === 'ERROR_MESSAGE') out.errors.push({ key: key('err'), ts });
     if ((r.type === 'ERROR_MESSAGE' || r.status === 'ERROR' || r.error) && pendingSteps.length) {
       for (const s of pendingSteps) s.ok = false;
     }

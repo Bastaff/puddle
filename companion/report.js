@@ -55,6 +55,7 @@ export function setupReport({ scan, lineSeen = new Map(), version, built, status
   if (agents) r.agents = agents;
   if (cost) r.cost = cost;
   if (seal) r.seal = String(seal);
-  if (history) r.history = { edited: Number(history.historyEdited) || 0, at: Number(history.historyEditedAt) || undefined };
+  if (history) r.history = { edited: Number(history.historyEdited) || 0, at: Number(history.historyEditedAt) || undefined,
+    unseen: history.unseen && Object.keys(history.unseen).length ? history.unseen : undefined };
   return r;
 }

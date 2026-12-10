@@ -107,3 +107,62 @@ test('a Claude Code session that hits its usage limit records which window and w
     assert.deepEqual(r.bf.status().limitHits.map((h) => [h.kind, h.ts, h.resets]), [['five_hour', t, reset * 1000], ['seven_day', t, reset * 1000]]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a full re-read in short slices finishes logs bigger than one piece, and gives what one pass gives', async () => {
+  const dirs = [];
+  try {
+    const make = async (opts) => {
+      const dir = dirs[dirs.push(fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-inc-f-'))) - 1];
+      fs.mkdirSync(path.join(dir, 'projects', 'proj'), { recursive: true });
+      for (let i = 0; i < 6; i++) fs.writeFileSync(path.join(dir, 'projects', 'proj', `s${i}.jsonl`), transcript(i + 1).replaceAll('"s1"', `"a${i}"`).replaceAll('"s2"', `"b${i}"`).replaceAll('"promptId":"p', `"promptId":"f${i}p`).replaceAll('req_', `req${i}_`).replaceAll('tu_', `tu${i}_`));
+      process.env.CLAUDE_CONFIG_DIR = dir; process.env.CODEX_HOME = path.join(dir, 'codex'); process.env.ANTIGRAVITY_HOME = path.join(dir, 'antigravity');
+      const { makeBackfill } = await import('../collector/backfill.js?inc=' + Math.random());
+      const store = openDb(path.join(dir, 'u.db'));
+      return { store, bf: makeBackfill(store.db, { home: dir, notify() {}, log() {}, ...opts }) };
+    };
+    const whole = await make({});
+    whole.bf.run({ full: true });
+    const want = rows(whole.store);
+    assert.equal(want.filter((r) => r.name === 'user_prompt').length, 240);
+
+    const sliced = await make({ chunk: 4096 });
+    let st, slices = 0;
+    const real = Date.now; let tick = 0;
+    Date.now = () => real() + (tick += 1);
+    try { do { st = sliced.bf.run({ full: slices === 0, budgetMs: 12 }); slices++; } while (st.more && slices < 4000); } finally { Date.now = real; }
+    assert.ok(!st.more, `the re-read ends (stopped after ${slices} slices)`);
+    for (let i = 0; i < 400; i++) sliced.bf.run();
+    assert.deepEqual(rows(sliced.store), want);
+  } finally { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('a re-read for a newer reader that is cut off by a restart carries on after it, until every log is read again', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-inc-r-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'projects', 'proj'), { recursive: true });
+    let size = 0;
+    for (let i = 0; i < 6; i++) { const t = transcript(i + 1).replaceAll('"s1"', `"a${i}"`).replaceAll('"s2"', `"b${i}"`).replaceAll('"promptId":"p', `"promptId":"f${i}p`).replaceAll('req_', `req${i}_`).replaceAll('tu_', `tu${i}_`); size += Buffer.byteLength(t); fs.writeFileSync(path.join(dir, 'projects', 'proj', `s${i}.jsonl`), t); }
+    process.env.CLAUDE_CONFIG_DIR = dir; process.env.CODEX_HOME = path.join(dir, 'codex'); process.env.ANTIGRAVITY_HOME = path.join(dir, 'antigravity');
+    const open = async () => { const { makeBackfill } = await import('../collector/backfill.js?inc=' + Math.random()); const store = openDb(path.join(dir, 'u.db')); return { store, bf: makeBackfill(store.db, { home: dir, notify() {}, log() {}, chunk: 4096 }) }; };
+    const first = await open();
+    for (let i = 0; i < 400; i++) first.bf.run();
+    const want = rows(first.store);
+    assert.equal(first.bf.run().bytesRead, 0, 'everything is read');
+    first.store.db.prepare("UPDATE meta SET value = '1' WHERE key = 'backfill_version'").run();
+    const real = Date.now; let tick = 0, read = 0;
+    Date.now = () => real() + (tick += 1);
+    try {
+      read += first.bf.run({ budgetMs: 12 }).bytesRead;
+      first.store.close();
+      const second = await open();
+      let st, slices = 0;
+      do { st = second.bf.run({ budgetMs: 12 }); read += st.bytesRead; slices++; } while (st.more && slices < 4000);
+      Date.now = real;
+      for (let i = 0; i < 400; i++) read += second.bf.run().bytesRead;
+      assert.ok(read >= size, `every log is read again (${read} of ${size} bytes)`);
+      assert.deepEqual(rows(second.store), want);
+      assert.equal(second.bf.run().bytesRead, 0, 'and then it rests');
+      second.store.close();
+    } finally { Date.now = real; }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

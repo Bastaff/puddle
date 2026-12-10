@@ -16,7 +16,7 @@ check by hand.
 | You changed | Run | Also |
 |---|---|---|
 | Words only: docs, README, CHANGELOG | nothing | |
-| How a page looks: `collector/public/*.css`, card markup, chart drawing (`layout.js`, `shape.js`, `craft.js`, `person.js`, `prompts.js`, `you.js`, `calendar.js`, `lines.js`) | `npm run test:changed` (the page tests) | Look at it in Puddle Dev |
+| How a page looks: `collector/public/*.css`, card markup, chart drawing (`layout.js`, `shape.js`, `craft.js`, `person.js`, `fmt.js`) | `npm run test:changed` (the page tests) | Look at it in Puddle Dev |
 | What a page fetches or does (`app.js`, `person.js`, `bar.js`) | `npm run test:changed` | Look at it in Puddle Dev |
 | The Mac app (`companion-app/`) | `cargo test` (the place rules) | `cargo check`, then `npm run dev:app` and use it |
 | Installing, moving or removing (`place.rs`, `place.js`, `/api/remove`, `plugin off`) | `npm run test:changed`, `cargo test` | `node scripts/lifecycle-check.mjs` with Puddle Dev |

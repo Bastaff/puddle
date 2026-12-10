@@ -7,12 +7,14 @@ export default {
   name: 'work',
   reader: true,
   async read(S, q) {
-    if (q.mine) return q.mine(q);
     const now = q.now ?? Date.now(), tz = q.tz || 0, t = q.tableOf('clients'), w = q.where('c');
     const dayStart = Date.parse(new Date(now + Math.round(tz) * 60_000).toISOString().slice(0, 10)) - Math.round(tz) * 60_000;
     let rows;
     try {
-      rows = await S.all(`SELECT DISTINCT c.user_key, c.session_id, sc.repo, sc.folder, sc.title, s.entrypoint FROM ${t} c JOIN session_contexts sc ON sc.session_id = c.session_id
+      rows = q.contexts
+        ? (await S.all(`SELECT DISTINCT c.user_key, c.session_id, s.entrypoint FROM ${t} c LEFT JOIN sessions s ON s.session_id = c.session_id WHERE ${w.sql}`, w.params))
+          .flatMap((r) => { const x = q.contexts.get(r.session_id); return x ? [{ ...r, repo: x.repo || null, folder: x.folder || null, title: x.title || null }] : []; })
+        : await S.all(`SELECT DISTINCT c.user_key, c.session_id, sc.repo, sc.folder, sc.title, s.entrypoint FROM ${t} c JOIN session_contexts sc ON sc.session_id = c.session_id
         LEFT JOIN sessions s ON s.session_id = c.session_id WHERE ${w.sql}`, w.params);
     } catch { return { projectTime: [], recent: [], people: [] }; }
     rows = rows.flatMap(({ entrypoint, ...r }) => (isRun(entrypoint) ? [{ ...r, repo: null, folder: RUNS_PROJECT }] : !r.repo && ID_LIKE.test(String(r.folder || '')) ? [] : [r]));
@@ -39,8 +41,8 @@ export default {
       const rb = recentBy.get(r.user_key) || recentBy.set(r.user_key, new Map()).get(r.user_key), x = rb.get(name) || rb.set(name, { name, minutes: 0, today: 0, last: 0 }).get(name);
       x.minutes += m; x.today += today.get(r.session_id) || 0; x.last = Math.max(x.last, last.get(r.session_id) || 0);
     }
-    const projectTime = [...proj.values()].filter((x) => x.minutes > 0).sort((a, b) => b.minutes - a.minutes).slice(0, 12)
-      .map((x) => ({ name: x.name, repo: x.repo, minutes: Math.round(x.minutes), last: x.last, byPerson: [...x.by].filter(([, v]) => v > 0).map(([u, v]) => [u, Math.round(v)]).sort((a, b) => b[1] - a[1]), days: [...x.days].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([d, v]) => [d, Math.round(v)]) }));
+    const projectTime = [...proj.values()].filter((x) => x.minutes >= 0.5).sort((a, b) => b.minutes - a.minutes).slice(0, 12)
+      .map((x) => ({ name: x.name, repo: x.repo, minutes: Math.round(x.minutes), last: x.last, byPerson: [...x.by].filter(([, v]) => v >= 0.5).map(([u, v]) => [u, Math.round(v)]).sort((a, b) => b[1] - a[1]), days: [...x.days].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([d, v]) => [d, Math.round(v)]) }));
     const seen = new Set();
     const recent = rows.filter((r) => (r.repo || r.folder) && !seen.has(r.session_id) && seen.add(r.session_id))
       .map((r) => ({ user_key: r.user_key, session_id: r.session_id, title: r.title || null, project: r.repo || r.folder, last: last.get(r.session_id) || null, minutes: Math.round(min.get(r.session_id) || 0) }))

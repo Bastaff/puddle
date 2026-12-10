@@ -52,12 +52,12 @@ export function makeCloud({ dir, env = process.env, fetchImpl = fetch, log = () 
   };
   const keepKey = () => read('token') || readKeys().at(-1) || settingsKeys()[0] || null;
   const plugin = env.PUDDLE_PLUGIN_BIN || path.join(HERE, '..', 'plugin', 'bin', 'puddle');
-  const call = async (method, p, body) => {
+  const call = async (method, p, body, wait = 15_000) => {
     const url = read('url'), token = read('token');
     if (!url || !token) return { status: 401, data: { error: 'This computer isn\'t connected yet.' } };
     const text = body ? JSON.stringify(body) : undefined;
     const sig = await signer.sign(method, p, text || '');
-    const r = await fetchImpl(url + p, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-puddle-sig': sig || (signer.enabled ? 'none' : 'off') }, body: text, signal: AbortSignal.timeout(15_000) });
+    const r = await fetchImpl(url + p, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-puddle-sig': sig || (signer.enabled ? 'none' : 'off') }, body: text, signal: AbortSignal.timeout(wait) });
     signer.nonce(r.headers?.get?.('x-puddle-nonce'));
     const data = await r.json().catch(() => ({}));
     if (r.headers?.get?.('x-puddle-device') === 'register') register().catch((e) => log(`device: ${e.message}`));
@@ -178,7 +178,9 @@ export function makeCloud({ dir, env = process.env, fetchImpl = fetch, log = () 
       try { return await syncOnce.call(this, scanData, days); } finally { syncing = false; }
     },
 
-    async ingest(body) { return this.connected() ? call('POST', '/v1/logs', body) : { status: 401 }; },
+    async preview(body, wait) { return this.connected() ? call('POST', '/v1/preview', body, wait) : { status: 401 }; },
+    async ingest(body, wait) { return this.connected() ? call('POST', '/v1/logs', body, wait) : { status: 401 }; },
+    async forget(body, wait) { return this.connected() ? call('POST', '/v1/gone', body, wait) : { status: 401 }; },
     async healKeys() {
       if (!this.connected()) return { adopted: 0, refused: 0 };
       const now = read('token');
@@ -230,6 +232,7 @@ export function makeCloud({ dir, env = process.env, fetchImpl = fetch, log = () 
       await new Promise((resolve) => execFile('sh', [plugin, 'statusline'], { env: { ...env, PUDDLE_DIR: dir } }, (err, stdout, stderr) => { if (err) log(`status line: ${stderr || err.message}`); resolve(); }));
     },
     async plan(reading) { return this.connected() ? call('POST', '/api/plan', reading) : { status: 401 }; },
+    async presence(body) { return this.connected() ? call('POST', '/api/app/presence', body) : { status: 401 }; },
     async dashboardLink(next) { return this.connected() ? call('POST', '/api/auth/device-link', next ? { next } : undefined) : { status: 401, data: {} }; },
     async nav() { return this.connected() ? call('GET', '/api/app/nav') : { status: 401, data: {} }; },
     async forward(p, body, { encoding = null, type = 'application/json', plain = body } = {}) {

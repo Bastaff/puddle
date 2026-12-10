@@ -1,5 +1,6 @@
-import { esc } from '/you.js';
-const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
+import '/fmt.js';
+
+const { esc, num: nf, big: compact, hours: hrs, span: hm } = globalThis.PuddleFmt;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const KIND = { ios: ['iOS app', 'var(--s7)'], web: ['Web', 'var(--s1)'], code: ['Code', 'var(--s3)'], chat: ['Chat', 'var(--axis)'] };
 const LANG = { js: ['JavaScript', 'var(--s4)'], mjs: ['JavaScript', 'var(--s4)'], cjs: ['JavaScript', 'var(--s4)'], jsx: ['JavaScript', 'var(--s4)'], ts: ['TypeScript', 'var(--s1)'], tsx: ['TypeScript', 'var(--s1)'],
@@ -8,9 +9,7 @@ const LANG = { js: ['JavaScript', 'var(--s4)'], mjs: ['JavaScript', 'var(--s4)']
   yaml: ['Data', 'var(--k-other)'], yml: ['Data', 'var(--k-other)'], toml: ['Data', 'var(--k-other)'], vue: ['Vue', 'var(--s3)'], svelte: ['Svelte', 'var(--s2)'], java: ['Java', 'var(--s8)'], dart: ['Dart', 'var(--s1)'] };
 const G = 2;
 
-const nf = (n) => Math.round(n || 0).toLocaleString();
 const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const hm = (m) => { m = Math.round(m || 0); return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`; };
 const hh = (h) => `${String(h).padStart(2, '0')}:00`;
 const short = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const sum = (a) => a.reduce((x, y) => x + y, 0);
@@ -65,8 +64,6 @@ const plotBox = (h, cls = '') => `<div class="cr-plot${cls ? ` ${cls}` : ''}" st
 const box = (card) => { const el = card?.querySelector('.cr-plot'); if (!el) return null; return { el, W: Math.max(60, el.clientWidth || 360), H: Math.max(40, el.clientHeight || 120) }; };
 const paint = (b, h, svg, label) => { b.el.innerHTML = `<svg viewBox="0 0 ${b.W} ${h}" width="${b.W}" height="${h}" role="img" aria-label="${esc(label)}">${svg}</svg>`; };
 const sz = (card) => card?.dataset.sz || 'l';
-const compact = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K` : nf(n));
-const hrs = (m) => (m >= 60 ? `${(m / 60).toFixed(m >= 600 ? 0 : 1).replace(/\.0$/, '')} h` : `${Math.round(m)} min`);
 function ring(b, parts, label) {
   const s = Math.min(b.W - 24, b.H - 4, 132), sw = Math.max(12, s * 0.2), R = (s - sw) / 2, C = 2 * Math.PI * R, cx = b.W - 16 - s / 2, cy = b.H - s / 2 - 4, tot = Math.max(1e-9, sum(parts.map((p) => p[0])));
   const shown = parts.filter(([v, c]) => v > 0 && c !== 'transparent'), gap = shown.length > 1 ? 3 : 0, least = 12;
@@ -357,11 +354,4 @@ const handsoff = {
 
 export const CARDS = { today, agent, built, shipped, squares, leverage, week, handsoff };
 
-export const planPill = (plan) => {
-  const a = plan?.agents?.find((x) => x.week_pct != null || x.five_pct != null || x.month_pct != null);
-  if (!a || plan.stale) return '';
-  const v = Math.max(a.five_pct ?? 0, a.week_pct ?? 0, a.month_pct ?? 0), R = 7, C = 2 * Math.PI * R;
-  return `<span class="cr-plan${v >= 95 ? ' hot' : v >= 80 ? ' warm' : ''}" data-plan><svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><circle cx="9" cy="9" r="${R}" class="t"/><circle cx="9" cy="9" r="${R}" class="v" stroke-dasharray="${(v / 100) * C} ${C}" transform="rotate(-90 9 9)"/></svg>${Math.round(v)}%</span>`;
-};
-
-export const K = { perH, shell, none, plotBox, box, paint, bar, stub, ring, tip, keys, buckets, ticks, dayList, hm, hrs, nf, sz, anim, keep, key, short, hh, sum, G };
+export const K = { perH, shell, none, plotBox, box, paint, bar, tip, buckets, dayList, hrs, nf, sz, anim, keep, sum, G };
