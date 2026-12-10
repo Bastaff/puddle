@@ -8,8 +8,9 @@ if (!isMainThread && workerData?.meAnswers) {
   const me = makeMeAnswers(db, { log: (m) => parentPort.postMessage({ log: m }) });
   parentPort.on('message', async (m) => {
     if (m.close) { db.close(); process.exit(0); }
-    const began = Date.now(), c0 = process.threadCpuUsage(), u0 = process.resourceUsage();
-    const cost = () => { const c = process.threadCpuUsage(c0), u = process.resourceUsage(); return { ms: Date.now() - began, cpu: Math.round((c.user + c.system) / 1000), pageIns: u.majorPageFault - u0.majorPageFault, reads: u.fsRead - u0.fsRead }; };
+    const cpu = (from) => (process.threadCpuUsage ? process.threadCpuUsage(from) : process.cpuUsage(from));
+    const began = Date.now(), c0 = cpu(), u0 = process.resourceUsage();
+    const cost = () => { const c = cpu(c0), u = process.resourceUsage(); return { ms: Date.now() - began, cpu: Math.round((c.user + c.system) / 1000), pageIns: u.majorPageFault - u0.majorPageFault, reads: u.fsRead - u0.fsRead }; };
     try { const r = await me[m.job.kind](m.job); parentPort.postMessage({ id: m.id, r, ...cost() }); }
     catch (e) { parentPort.postMessage({ id: m.id, error: e?.message || String(e) }); }
   });

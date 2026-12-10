@@ -29,15 +29,11 @@ from Downloads or a disk image registers nothing and offers to move itself.
   every 2 minutes), and Antigravity's as Antigravity reports them to its own local service on `127.0.0.1`
   (`companion/antigravity-limits.js`, every 2 minutes: how much of each model's quota is used and when it resets; it uses the
   local access code Antigravity keeps in `~/.gemini/antigravity/daemon/` and never keeps it). Puddle never reads, keeps or sends your login tokens for this.
-- **Optional: Record work time more accurately.** Once a minute, how many seconds have passed since your last key
-  press, mouse move or trackpad touch: macOS's own counter (`HIDIdleTime`), which any app can read without asking.
-  It never sees which key, where the pointer is, or which app is in front (`companion/presence.js`). Off unless you
-  switch it on in Me (Settings → Work time); on by default once you join a team, and you can switch it off there.
+- **Optional: Record work time more accurately.**
 
 **What it keeps:**
 - **Timings, counts and names**, in a database on your Mac (`~/.puddle/personal.db`): when you worked, which model, how many tokens, what it cost, which tool ran and whether it worked, how long a prompt was.
-- **With "Record work time more accurately" on:** for each minute, only whether you were at the keyboard (input within
-  the last 60 seconds) or not. The seconds count itself is dropped.
+- **With "Record work time more accurately" on:** for each minute, only whether you were at the keyboard or not.
 - **Text is dropped as it's read** (`collector/otlp.js` `eventRow`, `collector/backfill.js`).
 - **For tool runs:** what was run or opened is never stored, only the tool's name (`TOOL_DETAIL_KEYS`).
 - **Me's last answers**, so Me opens at once (`~/.puddle/answers/`): the same numbers Me shows, plus your project folders' names for the Shipped card. Only on this Mac, readable only by you, replaced as new numbers come in.
@@ -62,7 +58,7 @@ Signing in (email code) is optional. You need it to share a live page or join a 
   - When a row reached the website before these were known, it is sent again with them. When Puddle removes a history row on the Mac (a duplicate, or a row it found under a better key), it sends that row's key, conversation id, time and kind, so the website deletes its copy. Anything else stays on the Mac, and a test checks it (`test/mirror-fields.test.js`). |
 | **Your Mac's own totals of that history**, so your page fills at once | Once, before the history above, when this Mac's totals are up to date (`PREVIEW` and `PREVIEW_CARDS`, `companion/mirror.js`) | The last 90 days, per conversation and quarter hour, without your account's key and with the account as a fingerprint: counts by event kind, agent, tool name, model, permission decision, effort and the labels above (skill, plugin, connector, subagent and hook names, API status codes, why a conversation was compacted); tokens, cost and context used; prompt lengths; per prompt its id, steps, failures, cost, how long it took, the permission mode, who sent it, images, whether it was a slash command, interrupted or queued, and the tool of its longest run of failures; lines added and removed; the active and work time spans; for the newest event of a quarter hour its kind, tool name and this Mac's row number. |
 | **Which project a conversation was in** | Every 2 min, for new or renamed conversations | Session id; the repo's address with any credentials removed (e.g. `github.com/acme/app`); the folder's name; the conversation's title as Claude Code shows it (its own generated title, or the name you gave it, never a prompt); the account fingerprint and plan, and the company's name for Team/Enterprise plans only. |
-| **Minutes at the keyboard** (only with "Record work time more accurately" on) | Every 2 min | For each minute, at the keyboard or not, and the account as a fingerprint. No keys, pointer positions or app names. |
+| **Minutes at the keyboard** (only with "Record work time more accurately" on) | Every 2 min | For each minute, at the keyboard or not, and the account as a fingerprint. |
 | **Plan limits** | When they change | How much of your 5-hour, weekly and monthly limits is used, and when they reset; the account as a fingerprint. |
 | **How you arranged your pages** | When you change it | Which cards are shown or hidden, their order and size, and on Me where each card sits (column, row, width, height). |
 | **A health check-in** | Every 2 min, and a short goodbye (nothing but the time) when Puddle quits | Puddle's version; how many conversations each app (terminal, desktop, IDE) had this week and how many had a title; error counts by kind, and for failed sends the kind of failure (such as offline, DNS, timeout, TLS or a server error); whether each agent is connected; the names of log record types and fields Puddle doesn't recognise yet, with how often they appeared (never their values); what Puddle itself cost the Mac in the last day (its CPU %, memory, longest freeze, how many times its helper stopped on an error and the error's code (such as `ERR_SQLITE_ERROR`), how much session log it read and how long that took, the total size of those logs, status line runs); whether Puddle's own files still match the ones it was built with (`ok`, or how many were edited, missing or added; never their names). How many times an agent's session file was rewritten or cut short after Puddle had read it (a count, never which file). Never which conversations they were. |
@@ -92,8 +88,8 @@ an account none of this happens.
 
 **What you share is your choice:**
 - **A team** sees only the accounts and projects you chose to share when you joined.
-- **A team** also sees your work time measured with "Record work time more accurately" while it's on: on by
-  default in a team, and you can switch it off.
+- **A team** also sees your work time measured with "Record work time more accurately" while it's on; you can
+  switch it off.
 - **A public page** shows the cards of Me you switch on (Share live, or Settings → Sharing), for the last 7, 30 or 90
   days: Today, When, Prompting, Tokens, Code (lines in total, no project names), Models (model names) and Plugins
   (the names of the skills, plugins, connectors and subagents you used). It never shows project, repo, folder,

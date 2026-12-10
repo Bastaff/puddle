@@ -51,7 +51,7 @@ A growing share of your work now happens inside autonomous agent sessions, yet m
 - **See real progress, not just token spend** — Compare active agent time against time spent waiting on approvals, track how far each prompt runs on its own, and see what actually shipped.
 - **Catch friction early** — Surface broken tools, retry loops, and approval bottlenecks before they waste an afternoon.
 - **Stay ahead of plan limits** — Watch your 5-hour and weekly usage windows with live reset countdowns so you never get cut off mid-task.
-- **Optional: Record work time more accurately** — Your time counts the minutes you were actually at the keyboard between the agent's answer and your next prompt, not a guess from gaps. Off by default on your Mac, on by default in a team; see [DATA.md](DATA.md).
+- **Optional: Record work time more accurately**
 - **Private by design** — Only counts, timings, tool and model names, and the names that tell your work apart (project folders, repos and conversation titles) are recorded. Your code, commands, and prompts are ignored on read and never leave your Mac. Audited in [DATA.md](DATA.md).
 - **Solo or with a team** — Works completely locally by default. Sign in only if you want to share a live public profile or give your team visibility into active work and shared limits.
 
