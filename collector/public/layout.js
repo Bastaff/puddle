@@ -3,15 +3,15 @@
   const PAGES = {
     team: [
       { id: 'people', title: 'Team', sizes: ['m', 'l'], size: 'l', at: [0, 0, 4, 2] },
-      { id: 'when', title: 'When', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 2, 2, 1] },
-      { id: 'what', title: 'Work', sizes: ['s', 'm', 'l'], size: 'l', at: [2, 2, 2, 2] },
-      { id: 'issues', title: 'Needs a look', sizes: ['s', 'm', 'l'], size: 's', at: [0, 3, 1, 1] },
-      { id: 'map', title: 'Where', sizes: ['s', 'm'], size: 's', at: [1, 3, 1, 1] },
-      { id: 'prompts', title: 'Prompts', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 4, 2, 1] },
-      { id: 'tokens', title: 'Tokens', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 4, 2, 1] },
-      { id: 'code', title: 'Code', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 5, 2, 1] },
-      { id: 'models', title: 'Models', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 5, 2, 1] },
-      { id: 'plugins', title: 'Plugins', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 6, 2, 1] },
+      { id: 'what', title: 'Work', sizes: ['s', 'm', 'l'], size: 'l', at: [0, 2, 4, 2] },
+      { id: 'when', title: 'When', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 4, 2, 1] },
+      { id: 'issues', title: 'Needs a look', sizes: ['s', 'm', 'l'], size: 's', at: [0, 5, 1, 1] },
+      { id: 'map', title: 'Where', sizes: ['s', 'm'], size: 's', at: [1, 5, 1, 1] },
+      { id: 'prompts', title: 'Prompts', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 4, 2, 1] },
+      { id: 'tokens', title: 'Tokens', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 5, 2, 1] },
+      { id: 'code', title: 'Code', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 6, 2, 1] },
+      { id: 'models', title: 'Models', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 6, 2, 1] },
+      { id: 'plugins', title: 'Plugins', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 7, 2, 1] },
     ],
     person: [
       { id: 'limits', title: 'Limits', sizes: ['s', 'm', 'l'], size: 's', narrow: 10, at: [0, 0, 1, 1] },
@@ -21,18 +21,17 @@
       { id: 'what', title: 'Work', sizes: ['s', 'm', 'l'], size: 'l', at: [0, 2, 2, 2] },
       { id: 'prompts', title: 'Prompting', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 2, 2, 1] },
       { id: 'friction', title: 'Friction', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 3, 2, 1] },
-      { id: 'convos', title: 'Conversations', sizes: ['s', 'm', 'l'], size: 'l', at: [0, 4, 2, 2] },
-      { id: 'steps', title: 'Agent steps', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 4, 2, 1] },
-      { id: 'tokens', title: 'Tokens', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 5, 2, 1] },
-      { id: 'code', title: 'Code', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 6, 2, 1] },
-      { id: 'models', title: 'Models', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 6, 2, 1] },
-      { id: 'week', title: 'Usual week', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 7, 2, 1] },
-      { id: 'plugins', title: 'Plugins', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 7, 2, 1] },
+      { id: 'steps', title: 'Agent steps', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 4, 2, 1] },
+      { id: 'tokens', title: 'Tokens', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 4, 2, 1] },
+      { id: 'code', title: 'Code', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 5, 2, 1] },
+      { id: 'models', title: 'Models', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 5, 2, 1] },
+      { id: 'week', title: 'Usual week', sizes: ['s', 'm', 'l'], size: 'm', at: [0, 6, 2, 1] },
+      { id: 'plugins', title: 'Plugins', sizes: ['s', 'm', 'l'], size: 'm', at: [2, 6, 2, 1] },
     ],
   };
   const TILES = { person: true, team: true };
 
-  const VERSION = { person: 4, team: 6 };
+  const VERSION = { person: 5, team: 7 };
   function normalize(saved, page) {
     const cards = PAGES[page] || [], ids = cards.map((c) => c.id), byId = new Map(cards.map((c) => [c.id, c]));
     const v = VERSION[page] || 1, raw = saved && typeof saved === 'object' ? saved : {};

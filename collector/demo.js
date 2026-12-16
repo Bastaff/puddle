@@ -205,7 +205,8 @@ export function makeSim(seed = 7, { days: HISTORY_DAYS = 35, people: PEOPLE = DE
         else if (cat === 'agent') {
           const type = one(rnd, p.agents.length ? p.agents : ['general-purpose']);
           const t1 = t;
-          for (let j = Math.round(between(rnd, 2, 6)); j > 0; j--) request(rnd() < 0.5 ? HAIKU : pick(rnd, p.models), { 'agent.name': type, query_source: `agent:builtin:${type}` });
+          const aid = `agent-${hashOf(`${s.id}:${s.seq}`).toString(16)}`, sub = { 'agent.name': type, 'agent.id': aid, 'agent.title': SUB_TITLES[hashOf(aid) % SUB_TITLES.length] };
+          for (let j = Math.round(between(rnd, 2, 6)); j > 0; j--) request(rnd() < 0.5 ? HAIKU : pick(rnd, p.models), { ...sub, query_source: `agent:builtin:${type}` });
           dur = Math.max(dur, t - t1); t = t1;
           push(t1 + dur, 'subagent_completed', { agent_type: type });
         }
@@ -297,12 +298,15 @@ const toRows = (ev) => ev.map(([ts, name, a]) => { const r = eventRow(name, ts, 
 const REPOS = ['checkout-web', 'mobile-app', 'billing-api', 'design-system', 'data-pipeline', 'docs-site'].map((r) => `github.com/demo-team/${r}`);
 const TITLES = ['Fix flaky checkout test', 'Add dark mode to settings', 'Speed up invoice export', 'Tidy up the auth middleware', 'Move charts to the new colours', 'Write the release notes',
   'Find the push notification crash', 'Retry failed webhooks', 'Shorter onboarding copy', 'Upgrade the build tools', 'Cache the pricing page', 'Add a CSV download', 'Make the search box faster', 'Clean up old feature flags'];
+const BRANCHES = [null, null, 'main', 'main', 'dev', 'feature/dark-mode', 'fix/flaky-checkout', 'feature/csv-export'];
+const SUB_TITLES = ['Find the failing test', 'Read the API docs', 'Check the migration', 'Review the diff', 'Search for callers', 'Run the benchmarks', 'Draft the schema', 'Compare two approaches', 'Audit error handling', 'Trace the slow query'];
 const hashOf = (s) => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 
 function tagSessions(db) {
-  db.exec(`CREATE TABLE IF NOT EXISTS session_contexts (session_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, agent TEXT, repo TEXT, folder TEXT, source TEXT, ts INTEGER NOT NULL, title TEXT)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS session_contexts (session_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, agent TEXT, repo TEXT, folder TEXT, source TEXT, ts INTEGER NOT NULL, title TEXT, branch TEXT)`);
+  if (!db.prepare(`PRAGMA table_info(session_contexts)`).all().some((c) => c.name === 'branch')) db.exec(`ALTER TABLE session_contexts ADD COLUMN branch TEXT`);
   const fresh = db.prepare(`SELECT s.session_id, s.user_key, s.first_seen FROM sessions s LEFT JOIN session_contexts sc ON sc.session_id = s.session_id WHERE sc.session_id IS NULL`).all();
-  const ins = db.prepare(`INSERT OR IGNORE INTO session_contexts (session_id, account_id, agent, repo, folder, source, ts, title) VALUES (?, 'demo', 'claude-code', ?, ?, 'demo', ?, ?)`);
+  const ins = db.prepare(`INSERT OR IGNORE INTO session_contexts (session_id, account_id, agent, repo, folder, source, ts, title, branch) VALUES (?, 'demo', 'claude-code', ?, ?, 'demo', ?, ?, ?)`);
   for (const r of fresh) {
     const who = DEMO_TEAM.find((p) => p.key === r.user_key), h = hashOf(r.session_id);
     const w = Object.entries(who?.projects || { [REPOS[h % REPOS.length].split('/').pop()]: 1 }), tot = w.reduce((a, [, v]) => a + v, 0);
@@ -310,7 +314,7 @@ function tagSessions(db) {
     for (const [k, v] of w) { if ((x -= v) < 0) { name = k; break; } }
     if (name === 'docs-site' && Number(r.first_seen) < Date.now() - 4 * 864e5) name = w.find(([k]) => k !== 'docs-site')?.[0] || 'checkout-web';
     const repo = `github.com/demo-team/${name}`;
-    ins.run(r.session_id, repo, repo.split('/').pop(), Number(r.first_seen) || Date.now(), TITLES[h % TITLES.length]);
+    ins.run(r.session_id, repo, repo.split('/').pop(), Number(r.first_seen) || Date.now(), TITLES[h % TITLES.length], BRANCHES[(h >>> 4) % BRANCHES.length]);
   }
 }
 
@@ -323,8 +327,8 @@ function addLines(db, pts) {
   }
 }
 
-export function demoHistory({ seed = 7, now = Date.now() } = {}) {
-  const { ev, pts } = makeSim(seed).history(now);
+export function demoHistory({ seed = 7, now = Date.now(), days } = {}) {
+  const { ev, pts } = makeSim(seed, { days }).history(now);
   return { rows: toRows(ev), points: pts };
 }
 

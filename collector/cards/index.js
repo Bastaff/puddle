@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { QUARTER, bucketRuns } from '../rollup.js';
 import tokens from './tokens.js';
 import totals from './totals.js';
@@ -15,10 +16,15 @@ import limits from './limits.js';
 import flags from './flags.js';
 import peopleCard from './people.js';
 import work from './work.js';
+import worktools from './worktools.js';
+import subagents from './subagents.js';
 
 export const CARDS = [tokens, totals, models, features, clients, presence, tools, errors, context, prompts, lines];
+export const WORK_CARDS = [worktools, subagents];
+const KEPT = [...CARDS, ...WORK_CARDS];
+export const CARD_SIG = createHash('sha1').update(KEPT.map((c) => `${c.name}${c.version}`).join(',')).digest('hex').slice(0, 8);
 export const READERS = [...CARDS, time, rhythmCard, limits, flags, peopleCard, work];
-export const cardByName = new Map(CARDS.map((c) => [c.name, c]));
+export const cardByName = new Map(KEPT.map((c) => [c.name, c]));
 const readerByName = new Map(READERS.map((c) => [c.name, c]));
 
 const KEY = { user_key: 'TEXT', session_id: 'TEXT', bucket: 'BIG' };
@@ -34,6 +40,8 @@ CREATE INDEX IF NOT EXISTS ${t}_user ON ${t} (user_key, bucket);${(card.indexes 
 }
 
 const STATE = `CREATE TABLE IF NOT EXISTS card_state (name TEXT PRIMARY KEY, version INTEGER, ready INTEGER, cursor BIGINT)`;
+const BUILDING = 2;
+const ours = (r) => cardByName.get(r.name)?.version === Number(r.version);
 const DAY = 86_400_000;
 
 const attrs = (e) => { try { return JSON.parse(e.attrs_json || '{}') || {}; } catch { return {}; } };
@@ -73,15 +81,16 @@ const isNot = (S) => (S.dialect === 'pg' ? 'IS NOT DISTINCT FROM' : 'IS');
 
 export async function setupCards(S) {
   await S.exec(STATE);
-  for (const c of CARDS) for (const stmt of cardSchema(S.dialect, c).split(';').map((x) => x.trim()).filter(Boolean)) await S.exec(stmt);
-  const st = new Map((await S.all(`SELECT name, version FROM card_state`)).map((r) => [r.name, r]));
-  for (const c of CARDS) {
+  for (const c of KEPT) for (const stmt of cardSchema(S.dialect, c).split(';').map((x) => x.trim()).filter(Boolean)) await S.exec(stmt);
+  const st = new Map((await S.all(`SELECT name, version, ready FROM card_state`)).map((r) => [r.name, r]));
+  for (const c of KEPT) {
     const s = st.get(c.name);
-    if (!s || Number(s.version) !== c.version) await S.run(`INSERT INTO card_state (name, version, ready, cursor) VALUES (?, ?, 0, 0) ON CONFLICT(name) DO UPDATE SET version = excluded.version, ready = 0, cursor = 0`, [c.name, c.version]);
+    if (!s || Number(s.version) !== c.version) await S.run(`INSERT INTO card_state (name, version, ready, cursor) VALUES (?, ?, ${BUILDING}, 0) ON CONFLICT(name) DO UPDATE SET version = excluded.version, ready = ${BUILDING}, cursor = 0`, [c.name, c.version]);
+    else if (Number(s.ready) === 0) await S.run(`UPDATE card_state SET ready = ${BUILDING} WHERE name = ? AND version = ? AND ready = 0`, [c.name, c.version]);
   }
 }
 
-export async function refreshCards(S, keys, cards = CARDS) {
+export async function refreshCards(S, keys, cards = KEPT) {
   for (let i = 0; i < keys.length; i += 200) {
     const part = keys.slice(i, i + 200), want = new Set(part.map(kKey));
     const ses = part.filter((k) => k.session_id != null), usr = part.filter((k) => k.session_id == null);
@@ -125,11 +134,11 @@ export async function refreshPrompts(S, pids, cards) {
 }
 
 export async function buildCards(S, { busy = null, tx = (fn) => fn(S), log = () => {}, most = 5000 } = {}) {
-  const todo = (await S.all(`SELECT name, cursor FROM card_state WHERE ready = 0`)).filter((r) => cardByName.has(r.name));
+  const todo = (await S.all(`SELECT name, version, cursor FROM card_state WHERE ready <> 1`)).filter(ours);
   if (!todo.length) return 0;
   const first = Number((await S.one(`SELECT MIN(ts) ts FROM events`))?.ts);
   const began = Date.now();
-  if (!Number.isFinite(first)) { for (const r of todo) await S.run(`UPDATE card_state SET ready = 1 WHERE name = ?`, [r.name]); return todo.length; }
+  if (!Number.isFinite(first)) { for (const r of todo) await S.run(`UPDATE card_state SET ready = 1 WHERE name = ? AND version = ?`, [r.name, Number(r.version)]); return todo.length; }
   let d = Math.min(...todo.map((r) => Number(r.cursor) || 0).map((c) => Math.max(c, first - (first % DAY))));
   const cards = todo.map((r) => cardByName.get(r.name));
   while (d <= Date.now() + DAY) {
@@ -145,18 +154,18 @@ export async function buildCards(S, { busy = null, tx = (fn) => fn(S), log = () 
       }
       const byPrompt = cards.filter((x) => x.grain === 'prompt');
       if (byPrompt.length) await refreshPrompts(T, [...new Set(events.map((e) => e.prompt_id).filter((x) => x != null))], byPrompt);
-      for (const c of cards) await T.run(`UPDATE card_state SET cursor = ? WHERE name = ?`, [end, c.name]);
+      for (const c of cards) await T.run(`UPDATE card_state SET cursor = ? WHERE name = ? AND version = ?`, [end, c.name, c.version]);
     });
     d = end;
   }
-  for (const c of cards) await S.run(`UPDATE card_state SET ready = 1 WHERE name = ?`, [c.name]);
+  for (const c of cards) await S.run(`UPDATE card_state SET ready = 1 WHERE name = ? AND version = ?`, [c.name, c.version]);
   log(`card tables built: ${cards.map((c) => c.name).join(', ')} in ${Date.now() - began} ms`);
   return cards.length;
 }
 
 export async function cardsReady(S) {
-  const rows = await S.all(`SELECT name, ready FROM card_state`).catch(() => []);
-  return Object.fromEntries(rows.map((r) => [r.name, Boolean(Number(r.ready))]));
+  const rows = await S.all(`SELECT name, version, ready FROM card_state`).catch(() => []);
+  return Object.fromEntries(rows.map((r) => [r.name, ours(r) && Number(r.ready) === 1]));
 }
 
 function scopeParts(q, alias, ts, org) {
@@ -193,8 +202,8 @@ const readyAt = new WeakMap();
 async function allReady(S) {
   const k = S.raw || S, was = readyAt.get(k);
   if (was === true) return true;
-  const rows = await S.all(`SELECT name, ready FROM card_state`).catch(() => []);
-  const ok = CARDS.every((c) => rows.some((r) => r.name === c.name && Number(r.ready) === 1));
+  const rows = await S.all(`SELECT name, version, ready FROM card_state`).catch(() => []);
+  const ok = CARDS.every((c) => rows.some((r) => r.name === c.name && Number(r.version) === c.version && Number(r.ready) === 1));
   if (ok) readyAt.set(k, true);
   return ok;
 }

@@ -29,9 +29,10 @@ function account() {
   } catch { return { email: null, account_uuid: null, organization_id: null }; }
 }
 
-const types = new Map();
-const agentType = (file) => {
-  if (!types.has(file)) { let t = null; try { t = JSON.parse(fs.readFileSync(file.replace(/\.jsonl(\.zst)?$/, '.meta.json'), 'utf8')).agentType || null; } catch {} types.set(file, typeof t === 'string' && /^[\w:.-]{1,60}$/.test(t) ? t : 'subagent'); }
+const types = new Map(), titled = new Map();
+const agentTitle = (d) => (typeof d === 'string' && d.trim() ? [...d.replace(/\s+/g, ' ').trim()].slice(0, 80).join('').trim() : null);
+const agentMeta = (file) => {
+  if (!types.has(file)) { let m = {}; try { m = JSON.parse(fs.readFileSync(file.replace(/\.jsonl(\.zst)?$/, '.meta.json'), 'utf8')) || {}; } catch {} const t = m.agentType; types.set(file, { name: typeof t === 'string' && /^[\w:.-]{1,60}$/.test(t) ? t : 'subagent', title: agentTitle(m.description) }); }
   return types.get(file);
 };
 
@@ -86,9 +87,9 @@ export function makeTranscriptParser() {
   const reqs = new Map(), uses = new Map(), results = [], prompts = new Map(), meta = new Map(), lines = [];
   const lastTotals = new Map(); let lastTs = 0, costN = 0;
   const current = new Map(), limits = [];
-  const interrupts = [], retries = [], totals = new Map(), bgDone = new Map(), modes = new Map(), queued = new Map();
+  const interrupts = [], retries = [], totals = new Map(), bgDone = new Map(), modes = new Map(), queued = new Map(), starts = new Map();
   function feed(text) {
-    const changed = { reqs: new Set(), results: [], prompts: new Set(), lines: [], interrupts: [], retries: [], totals: new Set(), bgDone: [] };
+    const changed = { reqs: new Set(), results: [], prompts: new Set(), lines: [], interrupts: [], retries: [], totals: new Set(), bgDone: [], starts: [] };
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       let r; try { r = JSON.parse(line); } catch { continue; }
@@ -147,7 +148,7 @@ export function makeTranscriptParser() {
           skill: word(r.attributionSkill) || prev?.skill || null, plugin: word(r.attributionPlugin) || prev?.plugin || null, mcp: word(r.attributionMcpServer) || prev?.mcp || null });
         changed.reqs.add(r.requestId);
         const stream = num(r.toolInputStreamMs);
-        for (const b of Array.isArray(m.content) ? m.content : []) if (b?.type === 'tool_use') uses.set(b.id, { name: b.name, ts, session_id: r.sessionId, ...labels(b.name, b.input),
+        for (const b of Array.isArray(m.content) ? m.content : []) if (b?.type === 'tool_use') uses.set(b.id, { name: b.name, ts, session_id: r.sessionId, ...labels(b.name, b.input), title: b.name === 'Agent' || b.name === 'Task' ? agentTitle(b.input?.description) : null,
           background: b.input?.run_in_background === true || null, input_stream_ms: stream });
       } else if (r.type === 'user' && m) {
         const t = textOf(m.content);
@@ -169,6 +170,7 @@ export function makeTranscriptParser() {
               interrupted: u.interrupted === true || null, denial: word(r.toolDenialKind), sandboxed: typeof r.sandboxed === 'boolean' ? r.sandboxed : null,
               tool_ms: num(u.durationMs ?? u.totalDurationMs), bg: bgId(r) };
             results.push(x); changed.results.push(x);
+            const title = u.agentId && uses.get(b.tool_use_id)?.title; if (title && starts.get(String(u.agentId))?.title !== title) { starts.set(String(u.agentId), { title, session_id: r.sessionId }); changed.starts.push(String(u.agentId)); }
           }
         } else if (r.promptId && !r.isMeta && !r.isCompactSummary && !prompts.has(r.promptId)) {
           if (t != null) {
@@ -184,7 +186,7 @@ export function makeTranscriptParser() {
     }
     return changed;
   }
-  return { feed, reqs, uses, results, prompts, meta, lines, limits, interrupts, retries, totals, bgDone };
+  return { feed, reqs, uses, results, prompts, meta, lines, limits, interrupts, retries, totals, bgDone, starts };
 }
 
 export function parseTranscript(text) {
@@ -226,6 +228,8 @@ export function makeBackfill(db, { home, notify, log, progress = () => {}, chunk
       OR events.cost_usd IS NOT COALESCE(excluded.cost_usd, events.cost_usd) OR events.prompt_id IS NOT COALESCE(excluded.prompt_id, events.prompt_id))`);
   const labelRow = db.prepare("UPDATE events SET attrs_json = json_set(COALESCE(attrs_json, '{}'), '$.cmd_kind', ?, '$.ext', ?) WHERE dedupe = ? AND (json_extract(attrs_json, '$.cmd_kind') IS NOT ? OR json_extract(attrs_json, '$.ext') IS NOT ?)");
   const label = { run: (kind, ext, key) => labelRow.run(kind, ext, key, kind, ext) };
+  const titleRows = db.prepare("UPDATE events SET attrs_json = json_set(attrs_json, '$.\"agent.title\"', ?) WHERE session_id = ? AND json_extract(attrs_json, '$.\"agent.id\"') = ? AND json_extract(attrs_json, '$.\"agent.title\"') IS NOT ? RETURNING dedupe");
+  const keptTitle = (ex) => { try { return JSON.parse(ex?.attrs_json || '{}')['agent.title'] || null; } catch { return null; } };
   const timedRow = db.prepare("UPDATE events SET duration_ms = ? WHERE dedupe = ? AND source = 'transcript' AND duration_ms IS NOT ?");
   db.exec('CREATE TABLE IF NOT EXISTS mirror_again (id INTEGER PRIMARY KEY AUTOINCREMENT, dedupe TEXT NOT NULL)');
   const patch = db.prepare("UPDATE events SET attrs_json = json_patch(?, COALESCE(attrs_json, '{}')) WHERE dedupe = ? AND source <> 'transcript' AND json_patch(?, COALESCE(attrs_json, '{}')) <> COALESCE(attrs_json, '{}')");
@@ -246,6 +250,10 @@ export function makeBackfill(db, { home, notify, log, progress = () => {}, chunk
   if (getMeta('resent_thinking') !== '1') {
     db.prepare("INSERT OR REPLACE INTO mirror_again (dedupe) SELECT dedupe FROM events WHERE id <= ? AND (json_extract(attrs_json, '$.thinking_tokens') > 0 OR json_extract(attrs_json, '$.reasoning_tokens') > 0)").run(sent().last);
     setMeta('resent_thinking', 1);
+  }
+  if (getMeta('resent_kinds') !== '1') {
+    db.prepare("INSERT OR REPLACE INTO mirror_again (dedupe) SELECT dedupe FROM events WHERE id <= ? AND (json_extract(attrs_json, '$.cmd_kind') IS NOT NULL OR json_extract(attrs_json, '$.ext') IS NOT NULL)").run(sent().last);
+    setMeta('resent_kinds', 1);
   }
   const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null));
   const timed = { run: (ms, key) => { if (Number(timedRow.run(ms, key, ms).changes)) again.run(key); } };
@@ -279,7 +287,7 @@ export function makeBackfill(db, { home, notify, log, progress = () => {}, chunk
     setMeta('history_edited', (Number(getMeta('history_edited')) || 0) + 1); setMeta('history_edited_at', Date.now());
   };
 
-  const nothing = () => ({ reqs: new Set(), results: new Set(), prompts: new Set(), lines: new Set(), interrupts: new Set(), retries: new Set(), totals: new Set(), bgDone: new Set() });
+  const nothing = () => ({ reqs: new Set(), results: new Set(), prompts: new Set(), lines: new Set(), interrupts: new Set(), retries: new Set(), totals: new Set(), bgDone: new Set(), starts: new Set() });
   const setBg = db.prepare("UPDATE events SET attrs_json = json_set(COALESCE(attrs_json, '{}'), '$.bg_ms', ?) WHERE dedupe = ? AND source = 'transcript' AND json_extract(attrs_json, '$.bg_ms') IS NOT ?");
   const reqExtra = (q) => ({ thinking_ms: q.thinking_ms, stop_reason: q.stop_reason, aborted: q.aborted, requested_model: q.requested_model !== q.model ? q.requested_model : null,
     'skill.name': q.skill, 'plugin.name': q.plugin, 'mcp_server.name': q.mcp });
@@ -296,7 +304,7 @@ export function makeBackfill(db, { home, notify, log, progress = () => {}, chunk
     return Math.max(since, Number(getMeta('reset_at')) || 0);
   }
 
-  const VERSION = 11;
+  const VERSION = 12;
   let resume = null;
   function run({ full = false, budgetMs = 0 } = {}) {
     if (status.running) return status;
@@ -355,6 +363,7 @@ export function makeBackfill(db, { home, notify, log, progress = () => {}, chunk
             upSession.run(sid, userKey, m.entrypoint, m.version, ts, ts);
             if (!touched.has(sid)) { upUser.run(userKey, me.email, me.account_uuid, me.organization_id, ts, ts); touched.add(sid); }
           };
+          for (const id of todo.starts) { const x = p.starts.get(id); titled.set(id, x.title); for (const r of titleRows.all(x.title, x.session_id, id, x.title)) again.run(r.dedupe); }
           for (const rid of todo.reqs) {
             const q = p.reqs.get(rid);
             if (q.ts > hi) { later.reqs.add(rid); settles = Math.min(settles, q.ts + SETTLE_MS); }
@@ -374,13 +383,13 @@ export function makeBackfill(db, { home, notify, log, progress = () => {}, chunk
                 check.costMismatch++;
                 if (check.examples.length < 10) check.examples.push({ kind: 'cost', request_id: rid, model: q.model, log: +cost.toFixed(7), telemetry: ex.cost_usd });
               }
-              fill('api:' + rid, reqExtra(q));
+              fill('api:' + rid, { ...reqExtra(q), 'agent.title': q.agent ? agentMeta(file).title || titled.get(q.agent) : null });
               continue;
             }
             touch(q.session_id, q.ts);
             const attrs = { request_id: rid, recovered_from: 'session log', cost_estimated: true, speed: u.speed || null, 'session.id': q.session_id,
               effort: q.effort, thinking_tokens: u.output_tokens_details?.thinking_tokens ?? null, 'app.entrypoint': ep(q.session_id),
-              ...(q.agent ? { 'agent.id': q.agent, 'agent.name': agentType(file) } : {}), ...clean(reqExtra(q)) };
+              ...(q.agent ? clean({ 'agent.id': q.agent, 'agent.name': agentMeta(file).name, 'agent.title': agentMeta(file).title || titled.get(q.agent) || keptTitle(ex) }) : {}), ...clean(reqExtra(q)) };
             const r = ins.run('api:' + rid, q.ts, 'api_request', userKey, q.session_id, q.prompt_id, null, null, q.model,
               tok[0], tok[1], tok[2], tok[3], cost, null, null, JSON.stringify(attrs));
             resend('api:' + rid, ex, r);

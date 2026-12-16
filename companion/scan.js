@@ -97,7 +97,7 @@ export function scan({ home = os.homedir(), env = process.env, days = 90, now = 
     if (pl.repo) p.repos.add(pl.repo);
     p.tools.add(s.tool); p.accounts[acc.key] = (p.accounts[acc.key] || 0) + mins;
     p.sessions++; p.prompts += s.prompts; p.minutes += mins; p.lastUsed = Math.max(p.lastUsed, last);
-    list.push({ id: s.id || null, title: s.title || null, titleSource: s.title ? s.titleSource || null : null, repo: pl.repoKey || null, folder: pl.type === 'folder' ? path.basename(s.cwd) : null, tool: s.tool, account: acc.key, place: pl.key, minutes: Math.round(mins * 10) / 10, prompts: s.prompts, start: first, end: last, surface: s.surface, byDay: act.byDay });
+    list.push({ id: s.id || null, title: s.title || null, titleSource: s.title ? s.titleSource || null : null, repo: pl.repoKey || null, folder: pl.type === 'folder' ? path.basename(s.cwd) : null, branch: s.branch || null, tool: s.tool, account: acc.key, place: pl.key, minutes: Math.round(mins * 10) / 10, prompts: s.prompts, start: first, end: last, surface: s.surface, byDay: act.byDay });
     for (const [d, m] of Object.entries(act.byDay)) daily.set(d, (daily.get(d) || 0) + m);
   }
 

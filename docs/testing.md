@@ -8,8 +8,14 @@ npm run test:changed -- --dry    # only says which it would run
 npm run test:changed -- --since main   # everything since main, not just uncommitted work
 ```
 
-It reads each test's imports, so a test runs when it uses a file you changed. Where it can't tell, it says what to
-check by hand.
+It picks a test when the test ran code in a file you changed, from `test/uses.json` (what each test ran, recorded
+with Node's coverage). A file no record knows, a test changed since its record, or a record older than 14 days: it
+falls back to the test's imports and records that test again on this run. Where it can't tell, it says what to check
+by hand.
+
+```
+npm test -- --record             # records what every test runs into test/uses.json (run it in chunks of under 5 min)
+```
 
 ## By kind of change
 
@@ -35,3 +41,13 @@ A change meant to make Puddle faster, or one to `collector/queries.js`, `sql.js`
 - Never skip a test that `test:changed` picked because it looks unrelated: it uses the file.
 - A failing test that passes alone was slowed by the rest of the run. Re-run that file alone before calling it broken.
 - Heavy runs one at a time, under `nice`.
+
+## How `npm test` runs them
+
+- Files with a browser or the website demo run alone.
+- All others run side by side: up to half the cores, while free memory allows.
+- Free memory: `memory_pressure` minus 10 % kept, minus what running files may still take.
+- Peaks and times: the last 5 passing runs, else `test/weights.json`.
+- Waits in tests: `slow(ms)` from `test/port.js` (× load per core); fake clocks where timing is the point.
+- Time limit per file: 3 × its usual time, at least 60 s, × load per core.
+- Each file prints its time and peak; the end line prints the run's.

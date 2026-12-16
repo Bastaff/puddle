@@ -69,12 +69,12 @@ export default {
     for (const f of walk(path.join(h.dir, 'sessions'), (n) => n.startsWith('rollout-') && (n.endsWith('.jsonl') || n.endsWith('.jsonl.zst')))) {
       let st; try { st = fs.statSync(f); } catch { continue; }
       if (st.mtimeMs < since) { read.logs.delete(f); continue; }
-      const s = { tool: 'codex', account: h.account, cwd: null, repo: null, times: [], prompts: 0, surface: null, title: null, titleSource: null };
+      const s = { tool: 'codex', account: h.account, cwd: null, repo: null, branch: null, times: [], prompts: 0, surface: null, title: null, titleSource: null };
       let events = 0, items = 0;
       const { s: log, text } = f.endsWith('.zst') ? whole(f, st) : read.follow(f, st);
       eachRecord(text, (r) => {
         const t = Date.parse(r.timestamp);
-        if (r.type === 'session_meta') { const p = r.payload || {}; log.meta = { cwd: p.cwd, repo: p.git?.repository_url || null, surface: p.originator || null, id: p.id || p.session_id || null, creator: p.creator_account_id || null, background: p.thread_source === 'guardian_review' }; }
+        if (r.type === 'session_meta') { const p = r.payload || {}; log.meta = { cwd: p.cwd, repo: p.git?.repository_url || null, branch: p.git?.branch && p.git.branch !== 'HEAD' ? String(p.git.branch).slice(0, 100) : null, surface: p.originator || null, id: p.id || p.session_id || null, creator: p.creator_account_id || null, background: p.thread_source === 'guardian_review' }; }
         if (!t) return;
         const rl = r.type === 'event_msg' && r.payload?.type === 'token_count' ? r.payload.rate_limits || r.payload.info?.rate_limits : null;
         log.rows.push([t, r.type === 'event_msg' && r.payload?.type === 'user_message',
@@ -82,7 +82,7 @@ export default {
       });
       if (log.meta) {
         const m = log.meta;
-        s.cwd = m.cwd; s.repo = m.repo; s.surface = m.surface; s.id = m.id;
+        s.cwd = m.cwd; s.repo = m.repo; s.branch = m.branch; s.surface = m.surface; s.id = m.id;
         if (m.creator && m.creator !== h.account?.id) s.account = { kind: 'unknown', id: m.creator, plan: 'Another ChatGPT account', org: null };
       }
       for (const [t, event, rl, item] of log.rows) {

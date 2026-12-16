@@ -1,4 +1,3 @@
-slots
 learn
 offline
 theme

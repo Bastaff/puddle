@@ -10,6 +10,8 @@ const ago = (ms) => globalThis.PuddleFmt.ago(Date.now() - Math.max(ms, 60_000));
 const track = (v, c) => `<em class="tw-bar tw-track"><span style="width:${Math.max(2, Math.min(100, v || 0))}%"><i style="flex:1;background:${c}"></i></span></em>`;
 const row = (name, bar, val) => `<div class="tw-row"><span class="tw-nm">${name}</span>${bar}<b>${val}</b></div>`;
 const muted = (t) => ` <small class="so-m">${t}</small>`;
+const kindOf = (t) => /^(Read|Grep|Glob|LS|NotebookRead)$/.test(t) ? 'read' : /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(t) ? 'edit' : /^(Bash|BashOutput|KillShell|KillBash|Monitor)$/.test(t) ? 'run' : /^(WebFetch|WebSearch)$/.test(t) ? 'web' : /^(Agent|Task|Skill|Workflow)$/.test(t) ? 'agent' : /^mcp(__|_tool$)/.test(String(t)) ? 'mcp' : 'other';
+const toolName = (t) => String(t).replace(/^mcp__/, '').replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=__|$)/i, 'Connector').replace(/__/g, ' · ').replace(/_/g, ' ');
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const { IC: FLAG_IC, LABEL: FLAG_LABEL, sev, plans: planList, order } = globalThis.PuddleLook;
@@ -22,7 +24,7 @@ const evidence = (x) => {
     case 'broken': return e.calls ? [pc(e.fails, e.calls), 'of tries failed'] : null;
     case 'hook': return e.runs ? [`${nf(e.errors)}/${nf(e.runs)}`, 'runs failed'] : null;
     case 'limit': return e.five != null || e.week != null ? [`${Math.max(e.five ?? 0, e.week ?? 0)}%`, 'of the plan used'] : null;
-    case 'context': return e.autoCompactions ? [nf(e.autoCompactions), 'squeezes'] : null;
+    case 'context': return e.autoCompactions ? [nf(e.autoCompactions), 'context full'] : null;
     case 'ratelimit': return e.n429 ? [nf(e.n429), 'slow-downs'] : null;
     case 'stuck': return e.longest ? [nf(e.longest), 'tries in a row'] : null;
     case 'friction': return e.prompts ? [(e.asks / Math.max(1, e.prompts)).toFixed(1), 'allows per prompt'] : null;
@@ -48,7 +50,7 @@ export const SOLO = {
       const pad = (h) => String(h).padStart(2, '0');
       for (const i of card.querySelectorAll('.pv-bars i')) {
         const h = +i.dataset.h;
-        hover(i, () => `<b>${pad(h)}:00–${pad((h + 1) % 24)}:00</b>` + rows([['Today', h > nowH ? 'later today' : `${hm(by[h] || 0)} h`, 'var(--s2)'], ['Usual day', `${hm(typ[h] || 0)} h`]]));
+        hover(i, () => `<b>${pad(h)}:00–${pad((h + 1) % 24)}:00</b>` + rows([['Today', h > nowH ? 'later today' : `${hm(by[h] || 0)} h`, 'var(--you)'], ['Usual day', `${hm(typ[h] || 0)} h`]]));
       }
       const now = card.querySelector('.pv-day em');
       if (now) hover(now, () => { const { kind } = globalThis.TeamCards.presence(p), since = p.now?.lastTs ? Date.now() - p.now.lastTs : Infinity, seen = p.now?.everTs || p.lastActive;
@@ -66,7 +68,7 @@ export const SOLO = {
       if (!cols.length) return K.none('limits', 'Limits', '', '—', '', size);
       const longs = cols.filter((c) => c[6] === 'long'), hi = [...(longs.length ? longs : cols)].sort((x, y) => y[4] - x[4])[0];
       const body = `<div class="so-lc">${cols.map(([id, name, l, w, v, r, kind]) => `<span class="so-lcol ${kind}${v >= 95 ? ' bad' : v >= 80 ? ' warn' : ''}" tabindex="0" data-tip="${esc(`${name} · ${w}`)}" data-v="${v}" data-r="${r || ''}" style="--c:${globalThis.PuddleAgents?.color(id) || sev(v)}"><b>${v}%</b><span class="so-lf"><i style="height:${Math.max(3, Math.min(100, v))}%"></i></span><small>${globalThis.PuddleAgents?.mark(id, 12) || ''}${l}</small></span>`).join('')}</div>`;
-      return K.shell('limits', 'Limits', '', `${hi[4]}%`, '', body, '', size);
+      return K.shell('limits', 'Limits', '', `<span class="so-lm" title="${esc(hi[1])}">${globalThis.PuddleAgents?.mark(hi[0], 24) || ''}</span>${hi[4]}%`, '', body, '', size);
     },
     draw(card, ctx, { hover, rows }) {
       if (!hover) return;
@@ -114,32 +116,23 @@ export const SOLO = {
       };
     },
   },
-  convos: {
-    html({ data, period, size, links }) {
-      const all = data.recent || [], list = all.slice(0, 10), mx = Math.max(1, ...list.map((c) => c.minutes || 0));
-      if (!list.length) return K.none('convos', 'Conversations', period, '—', '', size);
-      const rows$ = list.map((c) => { const href = links?.project?.(c); return `<${href ? `a href="${esc(href)}"` : 'span'} class="pw-lb" style="--c:var(--s1);--w:${((c.minutes || 0) / mx) * 100}%"><b>${esc(c.title || 'Untitled')}</b><small>${esc(String(c.project || '').split('/').pop())}</small><span class="pw-ppl"></span><em>${K.hrs(c.minutes || 0)}</em></${href ? 'a' : 'span'}>`; }).join('');
-      return K.shell('convos', '', '', `${nf(all.length)}<span class="pl-u">conversations</span><span class="cr-per">${K.perH(period)}</span>`, '', `<div class="pw pw8">${rows$}${'<span class="pw-lb pw-slot" aria-hidden="true"></span>'.repeat(Math.max(0, 10 - list.length))}</div>`, '', size).replace('class="card cr ', 'class="card cr cr-what so-convos ');
-    },
-    draw(card) {
-      const l = card.querySelector('.pw8'); if (!l) return;
-      const m = () => { l.classList.toggle('can', l.scrollHeight > l.clientHeight + 1); l.classList.toggle('more', l.scrollTop + l.clientHeight < l.scrollHeight - 2); };
-      m(); l.addEventListener('scroll', m, { passive: true }); K.keep(l, m);
-    },
-  },
   steps: {
     html({ data, p, period, size }) {
       const mix = p.mix || {}, tot = Object.values(mix).reduce((a, b) => a + (b || 0), 0);
       if (!tot) return K.none('steps', 'Agent steps', period, '—', '', size);
       const seg = `<em class="tw-seg">${Object.keys(CAT).filter((k) => mix[k]).map((k) => `<i style="flex:${mix[k]};background:${CAT[k].c}" data-k="${k}">${mix[k] / tot >= 0.12 ? `<span data-n="${CAT[k].short.length}">${CAT[k].short}</span>` : ''}</i>`).join('')}</em>`;
       const tools = (data.tools || []).filter((t) => t.calls).slice(0, 2).map((t) => { const r = (t.failures || 0) / t.calls;
-        return row(esc(String(t.tool).replace(/^mcp__/, '').replace(/__/g, ' · ').replace(/_/g, ' ')), track(r * 100, r > 0.1 ? 'var(--warn)' : 'var(--s1)'), `${nf(t.calls)}${muted(`· ${Math.round(r * 100)}% fail`)}`); }).join('');
+        return row(esc(toolName(t.tool)), track((t.calls / tot) * 100, CAT[kindOf(t.tool)].c), `${nf(t.calls)}${muted(`· ${Math.round(r * 100)}% fail`)}`); }).join('');
       return K.shell('steps', '', '', `${nf(tot)}<span class="pl-u">agent steps</span>${size === 's' ? '' : `<span class="cr-per">${K.perH(period)}</span>`}`, '', `<div class="tw-rows">${row('Kind', seg, '')}${tools}</div>`, '', size);
     },
-    draw(card, { p }, { hover, rows }) {
+    draw(card, { p, data }, { hover, rows }) {
       if (!hover) return;
       const mix = p.mix || {}, tot = Math.max(1, Object.values(mix).reduce((a, b) => a + (b || 0), 0));
-      for (const i of card.querySelectorAll('.tw-seg i[data-k]')) { const k = i.dataset.k; hover(i, () => `<b>${esc(CAT[k].label)}</b>` + rows([['Share', `${Math.round((mix[k] / tot) * 100)}% of steps`, CAT[k].c], ['Steps', nf(mix[k])]])); }
+      const by = (k) => {
+        const l = (p.toolStats || data?.tools || []).filter((t) => t.calls && kindOf(t.tool) === k).sort((a, b) => b.calls - a.calls).slice(0, 3), rest = (mix[k] || 0) - l.reduce((a, t) => a + t.calls, 0);
+        return [...l.map((t) => [esc(toolName(t.tool)), nf(t.calls)]), ...(l.length && rest > 0 ? [['Other', nf(rest)]] : [])];
+      };
+      for (const i of card.querySelectorAll('.tw-seg i[data-k]')) { const k = i.dataset.k; hover(i, () => `<b>${esc(CAT[k].label)}</b>` + rows([['Share', `${Math.round((mix[k] / tot) * 100)}% of steps`, CAT[k].c], ['Steps', nf(mix[k])], ...by(k)])); }
     },
   },
   friction: {
@@ -148,8 +141,8 @@ export const SOLO = {
       if (!w && fr == null && !c.sessions) return K.none('friction', 'Friction', period, '—', '', size);
       const list = [
         fr != null && ['Steps failing', fr * 100, `${Math.round(fr * 100)}%${muted('· about 6% is normal')}`, fr > 0.1 ? 'var(--warn)' : 'var(--s1)'],
-        c.sessions && ['Context, usual', c.typical || 0, `${c.typical ?? '—'}%${muted(`· max ${c.max ?? '—'}%`)}`, 'var(--s1)'],
-        c.sessions && ['Squeezed', Math.min(100, ((p.compactions || 0) / Math.max(1, c.sessions)) * 100), `${nf(p.compactions)}${muted(`· in ${nf(p.sessions || c.sessions)} chats`)}`, 'var(--s1)'],
+        c.sessions && ['Context', c.typical || 0, `${c.typical ?? '—'}%${muted(`· max ${c.max ?? '—'}%`)}`, 'var(--s1)'],
+        c.sessions && ['Context full', Math.min(100, ((p.compactions || 0) / Math.max(1, c.sessions)) * 100), `${nf(p.compactions)}${muted(`· in ${nf(p.sessions || c.sessions)} chats`)}`, 'var(--s1)'],
       ].filter(Boolean);
       const ws = Math.round((w || 0) / 1000), big = w ? (ws >= 60 ? `${Math.floor(ws / 60)}m ${ws % 60}s` : `${ws}s`) : '—';
       return K.shell('friction', '', period, big, w ? 'usual wait for the agent per prompt' : '', `<div class="tw-rows">${list.map(([n, v, t, c2]) => row(n, track(v, c2), t)).join('')}</div>`, '', size);

@@ -14,7 +14,8 @@ const fit = (card) => {
   for (let i = rows.length - 1; i > 0 && over(); i--) rows[i].hidden = true;
 };
 const pc = (v, t) => Math.round((v / Math.max(1e-9, t)) * 100);
-const face = (ctx, u) => `<i class="pgt-f" style="background:${ctx.colorOf(u)}">${esc((ctx.nameOf(u) || '?')[0])}</i>`;
+const inkOf = (c) => globalThis.PuddleColour?.inkFor(c) || '#fff';
+const face = (ctx, u) => `<i class="pgt-f" style="background:${ctx.colorOf(u)};color:${inkOf(ctx.colorOf(u))}">${esc((ctx.nameOf(u) || '?')[0])}</i>`;
 const ptt = (h, big$, line, rows = [], extra = '') => `<div class="tt pwt"><div class="pwt-hd"><p class="tt-h">${h}</p>${big$ ? `<p class="tt-big">${big$}</p>` : ''}${line ? `<p class="tt-l">${line}</p>` : ''}</div>${rows.length ? `<div class="pwt-ps">${rows.map((x) => `<div style="--c:${x.c};--w:${Math.max(0, Math.min(1, x.w)) * 100}%"${x.on ? ' class="on"' : ''}><span>${x.n}</span><b>${x.v}</b></div>`).join('')}</div>` : ''}${extra}</div>`;
 const who = (ctx, list, f, n = 6) => { const l = [...list].sort((a, b) => b[1] - a[1]).slice(0, n), m = Math.max(1e-9, ...l.map(([, v]) => v)); return l.map(([u, v]) => ({ c: ctx.colorOf(u), w: v / m, n: `${face(ctx, u)}${esc(ctx.nameOf(u))}`, v: f(v) })); };
 const perOf = (ctx) => esc(String(ctx.period || '').toLowerCase());
@@ -39,20 +40,19 @@ const pScope = (() => { const q = new URLSearchParams(globalThis.PUDDLE_Q ?? loc
 const pHref = (x) => `/project?${pScope}p=${encodeURIComponent(x.name)}`;
 const pShort = (x) => esc(x.name.split('/').pop());
 const agoS = (t) => { if (!t) return ''; const s = (Date.now() - t) / 1000; return s < 3600 ? `${Math.max(1, Math.floor(s / 60))}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`; };
-const CLOCK = '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6 3.5V6l1.7 1.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 const WORK_MS = 90_000, ONLINE_MS = 10 * 60_000, AWAY_MS = 30 * 60_000;
 const presence = (p, now = Date.now()) => { const t = p?.now?.lastTs, since = t ? now - t : Infinity; return { since, kind: since < WORK_MS ? 'work' : since < ONLINE_MS ? 'online' : since < AWAY_MS ? 'away' : 'off' }; };
 const liveOf = (team) => { const m = new Map(); for (const p of team.people || []) for (const r of p.recent || []) if (r.last && Date.now() - r.last < ONLINE_MS) (m.get(r.name) || m.set(r.name, []).get(r.name)).push(p.user_key); return m; };
 const spark = (x, win) => { const d = new Map(x.days || []); return buckets(win).map((b) => sum(b.days.map((k) => d.get(k) || 0))); };
 const DOT = '<s class="pw-live"></s>';
 const hmS = (m) => { const h = Math.floor(m / 60), r = Math.round(m % 60); return h ? `${h}h${r ? ` ${r}m` : ''}` : `${r}m`; };
-const when$ago = (x, live) => (live ? `${DOT}now` : `${CLOCK}${agoS(x.last)}`);
+const when$ago = (x, live) => (live ? `${DOT}now` : x.last ? `${agoS(x.last)} ago` : '');
 const what = {
   html({ team, period, size, colorOf, nameOf }) {
     const list = (team.projectTime || []).slice(0, 10);
     if (!list.length) return none('what', 'Work', period, '—', '', size);
     const mx = Math.max(1, ...list.map((x) => x.minutes)), live = liveOf(team);
-    const body = list.map((x, i) => { const on = live.get(x.name); return `<a class="pw-lb${on ? ' on' : ''}" href="${pHref(x)}" data-p="${i}" style="--c:${projColor(i)};--w:${(x.minutes / mx) * 100}%"><b>${pShort(x)}</b><small>${when$ago(x, on)}</small><span class="pw-ppl">${on ? on.slice(0, on.length > 3 ? 2 : 3).map((u) => `<i style="background:${colorOf(u)}">${esc((nameOf(u) || '?')[0])}</i>`).join('') + (on.length > 3 ? `<i class="pw-more">+${on.length - 2}</i>` : '') : ''}</span><em>${hrs(x.minutes)}</em></a>`; }).join('');
+    const body = list.map((x, i) => { const on = live.get(x.name); return `<a class="pw-lb${on ? ' on' : ''}" href="${pHref(x)}" data-p="${i}" style="--c:${projColor(i)};--w:${(x.minutes / mx) * 100}%"><b>${pShort(x)}</b><small>${when$ago(x, on)}</small><span class="pw-ppl">${on ? on.slice(0, on.length > 3 ? 2 : 3).map((u) => `<i style="background:${colorOf(u)};color:${inkOf(colorOf(u))}">${esc((nameOf(u) || '?')[0])}</i>`).join('') + (on.length > 3 ? `<i class="pw-more">+${on.length - 2}</i>` : '') : ''}</span><em>${hrs(x.minutes)}</em></a>`; }).join('');
     const slots = '<span class="pw-lb pw-slot" aria-hidden="true"></span>'.repeat(Math.max(0, 10 - list.length));
     return shell('what', '', '', `Work<span class="cr-per" data-per="${esc(period)}">${perH(period)}</span>`, '', `<div class="pw pw8">${body}${slots}</div>`, '', size);
   },
@@ -105,7 +105,7 @@ const PV = [
   { g: 'Timing', k: 'days', l: 'Active days per person', w: 'days with prompts, per person', f: nf, one: (p) => p.activeDays },
   { g: 'Approvals', k: 'ok', l: 'Agent asked for OK', w: 'OK requests per prompt', f: per2, one: (p) => p.asks / pr$(p) },
   { g: 'Approvals', k: 'no', l: 'Said no', w: 'of OK requests refused', s: 1, one: (p) => (p.asks ? p.rejects / p.asks : null) },
-  { g: 'Approvals', k: 'auto', l: 'Steps approved automatically', w: 'of tool steps ran without asking', s: 1, one: (p) => (p.decisions ? Math.max(0, 1 - p.asks / p.decisions) : null) },
+  { g: 'Approvals', k: 'auto', l: 'Steps approved automatically', w: 'of tool steps ran without asking', s: 1, one: (p) => (p.decisions ? Math.max(0, 1 - (p.asks + (p.blocked || 0)) / p.decisions) : null) },
   { g: 'Approvals', k: 'plan', l: 'Started in plan mode', w: 'of prompts started in plan mode', s: 1, k1: 1, one: (p, t) => rt(t, 'plan') },
   { g: 'Features', k: 'at', l: '@ files attached', w: '@ files per prompt', f: per2, one: (p) => (p.features?.mentions || 0) / pr$(p) },
   { g: 'Features', k: 'slash', l: 'Slash commands', w: 'of prompts are a slash command', s: 1, k1: 1, one: (p, t) => rt(t, 'command') },
@@ -151,14 +151,14 @@ const pModel = (team) => {
   const vals = PV.filter((d) => !d.k1 || T.known).map((d) => {
     const v = d.one(all, T), by = P.map((p) => [p.user_key, d.one(p, byT.get(p.user_key))]).filter(([, x]) => x != null && Number.isFinite(x));
     const top = Math.max(v || 0, ...by.map(([, x]) => x), 1e-9);
-    return { ...d, v, by, bw: v == null ? 0 : d.s ? Math.min(1, v) : d.fix ?? v / top };
+    return { ...d, v, by, bw: v == null ? 0 : d.s ? Math.min(1, v) : P.length < 2 ? null : d.fix ?? v / top };
   });
   return { pr, by: Object.fromEntries(vals.map((x) => [x.k, x])), groups: GROUPS.map(([g]) => ({ g, vals: vals.filter((x) => x.g === g) })).filter((x) => x.vals.length) };
 };
 const P_DEF = 'Approvals';
 let pPick = null;
 const pTab = (g) => `${gOf(g)[3]}<span>${esc(g)}</span>`;
-const pBar = (v) => `<div class="pw-lb pk pl-b" data-v="${v.k}" style="--c:${gOf(v.g)[1]};--w:${Math.max(2, v.bw * 100)}%"><b>${v.l}</b><em>${fmt(v)}</em></div>`;
+const pBar = (v) => `<div class="pw-lb pk pl-b" data-v="${v.k}" style="--c:${gOf(v.g)[1]};--w:${v.bw == null ? 0 : Math.max(2, v.bw * 100)}%"><b>${v.l}</b><em>${fmt(v)}</em></div>`;
 const prompts = {
   html({ team, period, size }) {
     const M = pModel(team);
@@ -184,6 +184,14 @@ const prompts = {
     for (const el of card.querySelectorAll('.pl6-b')) el.addEventListener('scroll', () => more(el), { passive: true });
     for (const el of card.querySelectorAll('.pl6-c button')) el.addEventListener('click', () => show(el.dataset.gi != null ? +el.dataset.gi : (+card.dataset.gi + +el.dataset.step + M.groups.length) % M.groups.length));
     show(Math.max(0, M.groups.findIndex((x) => x.g === (pPick || P_DEF))));
+    const bar = card.querySelector('.pl6-c');
+    const names = () => {
+      const b = [...bar.querySelectorAll('button[data-gi]')]; if (!b.length) return;
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      const need = sum(b.map((x) => (x.querySelector('span')?.scrollWidth || 0) + (x.querySelector('svg')?.getBoundingClientRect().width || 15) + rem * 1.3125)) + rem * 0.125 * (b.length - 1);
+      bar.classList.toggle('all', need <= bar.clientWidth);
+    };
+    if (bar) { names(); keep(bar, names); }
   },
 };
 
@@ -199,10 +207,18 @@ const code = {
 };
 
 const FAM = [[/opus/i, 'Opus', 'var(--s1)'], [/sonnet/i, 'Sonnet', 'var(--s4)'], [/haiku/i, 'Haiku', 'var(--s3)'], [/gpt|codex|o\d/i, 'GPT', 'var(--s7)']];
-const modelName = (m) => { const f = FAM.find(([r]) => r.test(m)); const v = (String(m).match(/(\d+)-(\d+)/) || []).slice(1).join('.'); return f ? [`${f[1]}${v ? ` ${v}` : ''}`, f[2]] : [String(m), 'var(--k-other)']; };
+const FAMC = ['var(--s8)', 'var(--s6)', 'var(--s5)', 'var(--s2)'];
+const modelName = (m) => {
+  const v = (String(m).match(/(\d+)-(\d+)/) || []).slice(1).join('.'), f = FAM.find(([r]) => r.test(m)); if (f) return [`${f[1]}${v ? ` ${v}` : ''}`, f[2]];
+  const g = String(m).match(/^(?:claude-)?([a-z]+)-(\d+)(?:[-.](\d{1,2})(?!\d))?/i); if (!g) return [String(m), 'var(--k-other)'];
+  const n = g[1][0].toUpperCase() + g[1].slice(1).toLowerCase(), h = [...n].reduce((a, c) => a + c.charCodeAt(0), 0);
+  return [`${n} ${g[3] ? `${g[2]}.${g[3]}` : g[2]}`, FAMC[h % FAMC.length]];
+};
 const mdMark = (m) => `<span class="md-ag">${globalThis.PuddleAgents?.mark(/gpt|codex|o\d/i.test(m) ? 'codex' : 'claude-code', 12) || ''}</span>`;
+const mpc = (v, t) => { const r = pc(v, t); return v > 0 && r < 1 ? '<1%' : r >= 100 && v < t ? '>99%' : `${r}%`; };
 const EFF = { low: 'var(--seq2)', medium: 'var(--seq3)', high: 'var(--seq4)', xhigh: 'var(--seq5)', max: 'var(--seq6)' };
-const APPC = ['var(--s1)', 'var(--s3)', 'var(--s4)', 'var(--s7)', 'var(--s5)'];
+const APPC = [[/^Codex/, 'var(--s7)'], [/^Antigravity/, 'var(--s6)'], [/^Desktop/, 'var(--s3)'], [/^Terminal/, 'var(--s2)'], [/^VS Code/, 'var(--s5)'], [/^JetBrains/, 'var(--s8)'], [/^Scripts/, 'var(--s4)']];
+const appColor = (n) => APPC.find(([r]) => r.test(n))?.[1] || 'var(--k-other)';
 const APPN = { cli: 'Terminal', 'claude-desktop': 'Desktop app', 'claude-vscode': 'VS Code', 'sdk-ts': 'Scripts', 'sdk-py': 'Scripts', 'sdk-cli': 'Scripts' };
 const appName = (c) => { if (APPN[c]) return APPN[c]; const k = c && globalThis.PuddleAgents?.client(c); if (!k || k.unknown || /^unknown$/i.test(c)) return 'Other'; return k.label[0].toUpperCase() + k.label.slice(1); };
 const seg = (list) => { const t = sum(list.map((x) => x[1])); return `<em class="tw-seg">${list.map(([l, v, c]) => `<i style="flex:${v};background:${c}" data-tl="${esc(l)}">${pc(v, t) >= 22 ? `<span data-n="${l.split(' ')[0].length}">${esc(l.split(' ')[0])}</span>` : ''}</i>`).join('')}</em>`; };
@@ -217,13 +233,13 @@ const models = {
     }
     const ms = [...m.values()].sort((x, y) => y.v - x.v);
     const es = Object.keys(EFF).filter((k) => e[k]).map((k) => [k[0].toUpperCase() + k.slice(1), e[k], EFF[k]]);
-    const as = [...a].sort((x, y) => (x[0] === 'Other') - (y[0] === 'Other') || y[1] - x[1]).map(([n, v], i) => [n, v, n === 'Other' ? 'var(--k-other)' : APPC[i] || 'var(--k-other)']);
+    const as = [...a].sort((x, y) => (x[0] === 'Other') - (y[0] === 'Other') || y[1] - x[1]).map(([n, v]) => [n, v, appColor(n)]);
     return { ms, es, as };
   },
   html({ team, period, size }) {
     const { ms, es, as } = models.mix(team), tot = sum(ms.map((x) => x.v));
     if (!tot) return none('models', 'Models', period, '—', '', size);
-    const top = ms[0], line = `${pc(top.v, tot)}% of tokens`, mlist = ms.map((x) => [x.n, x.v, x.c]);
+    const top = ms[0], line = `${mpc(top.v, tot)} of tokens`, mlist = ms.map((x) => [x.n, x.v, x.c]);
     if (size === 's') return shell('models', '', period, esc(top.n), line, kbar(ms.slice(0, 4).map((x) => [x.n, x.v, x.c, tot])), '', size);
     const rows = [['Model', mlist], ['Effort', es], ['App', as]].filter(([, l]) => l.length).map(([k, l]) => row(`data-k="${k}"`, k, null, seg(l), '')).join('');
     const ppl = size === 'l' ? team.people.filter((p) => p.models?.length).sort((x, y) => (y.tokens || 0) - (x.tokens || 0)).slice(0, 6).map((p) => row(`data-u="${esc(p.user_key)}"`, (p.name || '').split(' ')[0], null, seg(p.models.map((x) => { const [n, c] = modelName(x.model); return [n, x.tokens || 0, c]; })), '')).join('') : '';
@@ -238,7 +254,7 @@ const models = {
       hover(i, () => {
         if (u) {
           const p = ctx.team.people.find((x) => x.user_key === u), t = sum(p.models.map((x) => x.tokens || 0)), mx = Math.max(1, ...p.models.map((x) => x.tokens || 0));
-          return ptt(`${face(ctx, u)}${esc(ctx.nameOf(u))}`, `${big(t)}<span class="pl-u">tokens</span>`, perOf(ctx), [...p.models].sort((a, b) => (b.tokens || 0) - (a.tokens || 0)).map((x) => { const [n, c] = modelName(x.model); return { c, w: (x.tokens || 0) / mx, n: `${mdMark(x.model)}${esc(n)}`, v: `${pc(x.tokens, t)}%` }; }));
+          return ptt(`${face(ctx, u)}${esc(ctx.nameOf(u))}`, `${big(t)}<span class="pl-u">tokens</span>`, perOf(ctx), [...p.models].sort((a, b) => (b.tokens || 0) - (a.tokens || 0)).map((x) => { const [n, c] = modelName(x.model); return { c, w: (x.tokens || 0) / mx, n: `${mdMark(x.model)}${esc(n)}`, v: mpc(x.tokens || 0, t) }; }));
         }
         const hit = all.find((x) => x[0] === l), t = sum(hit[3].map((x) => x.v ?? x[1])), v = hit[1], k = i.closest('[data-k]')?.dataset.k;
         const m = ms.find((x) => x.n === l), ppl = ctx.team.people;
@@ -246,19 +262,20 @@ const models = {
           : k === 'Effort' ? ['requests', ppl.map((p) => [p.user_key, p.effort?.[l.toLowerCase()] || 0])]
           : ['tokens', m ? [...m.who] : []];
         const mk = k === 'Model' && m ? mdMark(l) : '';
-        return ptt(`${mk}${esc(l)}`, `${pc(v, t)}%`, `<span>${big(v)} of ${big(t)} ${unit}</span><span>${perOf(ctx)}</span>`, who(ctx, by.filter(([, x]) => x > 0), (x) => `${big(x)} ${unit}`));
+        return ptt(`${mk}${esc(l)}`, mpc(v, t), `<span>${big(v)} of ${big(t)} ${unit}</span><span>${perOf(ctx)}</span>`, who(ctx, by.filter(([, x]) => x > 0), (x) => `${big(x)} ${unit}`));
       });
     }
   },
 };
 
 const BUILTIN = new Set(['general-purpose', 'Explore', 'Plan', 'statusline-setup', 'output-style-setup', 'claude-code-guide']);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KIND = { skills: ['Skill', 'var(--s1)'], mcp: ['Connector', 'var(--s4)'], subagents: ['Subagent', 'var(--s7)'], plugins: ['Plugin', 'var(--s3)'] };
 const plugins = {
   list(team) {
     const m = new Map(), n = team.people.length;
     for (const p of team.people) for (const [k, l] of Object.entries(p.featureNames || {})) if (KIND[k]) for (const x of l || []) if (!(k === 'subagents' && BUILTIN.has(x.label))) {
-      const o = m.get(x.label) || m.set(x.label, { k, label: x.label, uses: 0, who: [], agents: [], by: {} }).get(x.label);
+      const lb = UUID.test(x.label) ? 'Connector' : x.label, o = m.get(lb) || m.set(lb, { k, label: lb, uses: 0, who: [], agents: [], by: {} }).get(lb);
       if (k === 'plugins') o.k = k;
       if (x.agent && !o.agents.includes(x.agent)) o.agents.push(x.agent);
       o.uses += x.n || 0; o.by[p.user_key] = (o.by[p.user_key] || 0) + (x.n || 0); if (!o.who.includes(p.user_key)) o.who.push(p.user_key);
@@ -283,6 +300,14 @@ const plugins = {
     el.innerHTML = `${T.map((t) => { const roomy = t.w > 58 && t.h > 38; return `<div class="pg-tt${roomy ? '' : ' pg-tiny'}${t.it.rest ? ' pg-more' : ''}" data-l="${esc(t.it.label)}" style="left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px;--c:${t.it.c}">${roomy ? `<b>${esc(t.it.label)}</b><em>${big(t.it.uses)}</em><span class="pg-ag">${marks(t.it)}</span>${t.it.rest ? '' : `<button class="pg-x" type="button" data-l="${esc(t.it.label)}" aria-label="Hide ${esc(t.it.label)}">×</button>`}` : ''}</div>`; }).join('')}${strip ? `<div class="pg-idle" style="height:${strip}px">${edit ? `${D.hid.length ? `<span>Hidden</span>${D.hid.map((x) => chip(x, 'show')).join('')}` : '<span>Tap a tile to hide it</span>'}${D.idle.length ? `<span>Never used</span>${D.idle.map((x) => chip(x, 'hide')).join('')}` : ''}` : ''}</div>` : ''}`;
     const again = () => plugins.draw(card, ctx, opt);
     const btn = card.querySelector('.pg-hide');
+    const place = () => {
+      const pd = [...card.querySelectorAll('.cr-pd')].find((x) => x.offsetParent);
+      if (!btn || !pd) return;
+      let x = 0, y = 0; for (let e = pd; e && e !== card; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; }
+      const bw = btn.offsetWidth, rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      btn.style.top = `${y + pd.offsetHeight / 2 - bw / 2}px`; btn.style.right = `${card.clientWidth - x + rem * 0.375 - (bw - rem * 0.875) / 2}px`;
+    };
+    place(); requestAnimationFrame(place); setTimeout(place, 400); setTimeout(place, 1500);
     if (btn && !btn.dataset.on) { btn.dataset.on = 1; btn.addEventListener('click', () => { card.classList.toggle('pg-edit'); btn.classList.toggle('on', card.classList.contains('pg-edit')); again(); }); }
     for (const x of el.querySelectorAll('.pg-x')) x.addEventListener('click', (e) => { e.stopPropagation(); pgSetHidden(x.dataset.l, true); again(); });
     if (edit) for (const t of el.querySelectorAll('.pg-tt:not(.pg-more)')) t.addEventListener('click', () => { pgSetHidden(t.dataset.l, true); again(); });
@@ -319,7 +344,7 @@ const tokens = {
     const m = team.tokenMix, X = m && tkSplit(m);
     if (!X?.T) return none('tokens', 'Tokens', period, '—', '', size);
     const body = `<div class="tk1"><p data-row="tok">Tokens</p><div class="tk-bar">${tkSeg(X, 'tok')}</div><p data-row="cost">Cost</p><div class="tk-bar">${tkSeg(X, 'cost')}</div></div>`;
-    return shell('tokens', '', '', `${big(X.T)}<span class="pl-u">tokens</span>${size === 's' ? '' : `<span class="cr-per">${perH(period)}</span>`}`, size === 'l' ? `${money(X.C)} at API prices` : '', body, '', size).replace('class="card cr ', 'class="card cr tk-card ');
+    return shell('tokens', '', '', `${big(X.T)}${size === 's' ? '<span class="pl-u">tokens</span>' : `<span class="cr-per">${perH(period)}</span>`}`, size === 'l' ? `${money(X.C)} at API prices` : '', body, '', size).replace('class="card cr ', 'class="card cr tk-card ');
   },
   draw(card) { dock(card); },
 };
@@ -449,7 +474,7 @@ const pgTip = (ctx, x) => {
   const ag = x.agents.map((a) => `<span>${globalThis.PuddleAgents?.mark(a, 12) || ''}${a === 'codex' ? 'Codex' : 'Claude Code'}</span>`).join('');
   const ps = [...x.who].sort((a, b) => (x.by[b] || 0) - (x.by[a] || 0)), pm = Math.max(1, ...ps.map((u) => x.by[u] || 0));
   return `<div class="tt pwt pgt"><div class="pwt-hd"><p class="tt-h">${esc(x.label)}</p><p class="pgt-k"><i style="background:${x.c}"></i>${x.kind}</p>${ag ? `<p class="pgt-a">${ag}</p>` : ''}${x.desc ? `<p class="pgt-d">${esc(x.desc)}</p>` : ''}</div>
-    <div class="pwt-ps">${ps.map((u) => `<div style="--c:${ctx.colorOf(u)};--w:${((x.by[u] || 0) / pm) * 100}%"><span><i class="pgt-f" style="background:${ctx.colorOf(u)}">${esc((ctx.nameOf(u) || '?')[0])}</i>${esc(ctx.nameOf(u))}</span><b>${x.idle ? 'loaded' : `${nf(x.by[u] || 0)} tool calls`}</b></div>`).join('')}</div></div>`;
+    <div class="pwt-ps">${ps.map((u) => `<div style="--c:${ctx.colorOf(u)};--w:${((x.by[u] || 0) / pm) * 100}%"><span><i class="pgt-f" style="background:${ctx.colorOf(u)};color:${inkOf(ctx.colorOf(u))}">${esc((ctx.nameOf(u) || '?')[0])}</i>${esc(ctx.nameOf(u))}</span><b>${x.idle ? 'loaded' : `${nf(x.by[u] || 0)} tool calls`}</b></div>`).join('')}</div></div>`;
 };
 const pgFit = (used, W, H, min = 24) => {
   for (let keep = used.length; ; keep--) {
@@ -484,6 +509,7 @@ const wnTip = (ctx, D, i) => {
   const c = D.cols[i], x = D.bs[i], tl = i === D.ti ? (x.days.length > 1 ? 'This week' : 'Today') : x.days.length > 1 ? `Week of ${x.label}` : new Date(x.start).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
   if (!c.a && !c.y) return ptt(esc(tl), '', 'No agent time');
   const ps = [...c.who].sort((p, q) => q[1].a - p[1].a), pm = Math.max(1, ...ps.map(([, v]) => Math.max(v.a, v.y)));
+  if (ctx.team.people.length === 1) return ptt(esc(tl), `${hrs(c.a)}<span class="pl-u">${IC_AG}agent time</span>`, `<span>${IC_TM}${hrs(c.y)} ${esc(ctx.nameOf(ctx.team.people[0].user_key))}</span>`);
   return ptt(esc(tl), `${hrs(c.a)}<span class="pl-u">${IC_AG}agent time</span>`, `<span>${IC_TM}${hrs(c.y)} team time</span><span>${ps.length} ${ps.length === 1 ? 'person' : 'people'}</span>`,
     ps.slice(0, 10).map(([u, v]) => ({ c: ctx.colorOf(u), w: v.a / pm, n: `${face(ctx, u)}${esc(ctx.nameOf(u))}`, v: `<span class="wn-v">${IC_AG}${hrs(v.a)}</span><span class="wn-v">${IC_TM}${hrs(v.y)}</span>` })));
 };
@@ -527,11 +553,11 @@ const todayParts = (p, live) => {
   const bars = Array.from({ length: 24 }, (_, h) => `<i data-h="${h}" class="${h > nowH ? 'f' : ''}${h === Math.floor(nowH) ? ' n' : ''}">${typ[h] ? `<u style="--h:${(typ[h] / mx) * 100}%"></u>` : ''}${by[h] && h <= nowH ? `<b style="--h:${Math.max(6, (by[h] / mx) * 100)}%"></b>` : ''}</i>`).join('');
   return {
     big: `<p class="pv-big"><span>Today</span>${mine ? `<b>${hmT(mine)}</b><small>h</small>` : '<span class="pv-none">nothing yet</span>'}${pill}</p>`,
-    day: `<div class="pv-day" style="--now:${(nowH / 24) * 100}%"><span class="pv-bars">${bars}</span><em class="${nowH < 2.5 ? 'l' : nowH > 21.5 ? 'r' : ''}${live ? ' live' : ''}"><span>Now</span></em></div>
+    day: `<div class="pv-day" style="--now:${(nowH / 24) * 100}%"><span class="pv-bars">${bars}</span><em class="${nowH < 2.5 ? 'l' : nowH > 21.25 ? 'r' : ''}${live ? ' live' : ''}"><span>Now</span></em></div>
       <div class="pv-ax" aria-hidden="true">${Array.from({ length: 24 }, (_, h) => `<s${h === Math.floor(nowH) ? ' class="n"' : ''}>${h}</s>`).join('')}</div>
-      <div class="pv-keys"><span><i style="background:var(--s2)"></i>Today</span><span><i style="background:var(--ghost)"></i>Usual day</span></div>`,
+      <div class="pv-keys"><span><i style="background:var(--you)"></i>Today</span><span><i style="background:var(--ghost)"></i>Usual day</span></div>`,
   };
 };
 const TITLE = { when: 'When', what: 'Work', prompts: 'Prompting', tokens: 'Tokens', code: 'Code', models: 'Models', plugins: 'Plugins' };
-globalThis.TeamCards = { presence, ONLINE_MS, todayParts, when, what, prompts, tokens, code, models, plugins, whenLab, none: (id, size) => none(id, TITLE[id] || '', '', '—', '', size) };
+globalThis.TeamCards = { presence, ONLINE_MS, todayParts, hh, IC_TM, when, what, prompts, tokens, code, models, plugins, whenLab, none: (id, size) => none(id, TITLE[id] || '', '', '—', '', size) };
 document.dispatchEvent(new Event('teamcards'));

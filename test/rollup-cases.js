@@ -24,7 +24,7 @@ export function rollupCases(kind, open) {
   test(`${kind}: every card is the same with the summary as from the events alone`, async () => {
     const { store, db, close } = await open();
     try {
-      const { rows } = demoHistory({ seed: 21, now: NOW - 60_000 });
+      const { rows } = demoHistory({ seed: 21, now: NOW - 60_000, days: 15 });
       for (let i = 0; i < rows.length; i += 500) await store.insertEvents(rows.slice(i, i + 500));
       const members = [...new Set(rows.map((r) => r.identity.key))];
       const raw = makeQueries(db, { now: () => NOW }), sum = makeQueries(db, { now: () => NOW, rollup: () => true });

@@ -52,6 +52,7 @@ let busy = false, lastTime = null;
 async function draw() {
   if (busy) return; busy = true;
   try {
+    j('/api/me/colour').then((c) => { if (globalThis.PuddleColour?.isColour(c?.colour)) globalThis.PuddleColour.accent(c.colour); });
     j(`/api/card/time?tz=${tz()}&from=${sevenFrom()}`).then((x) => { if (x) { lastTime = x; const v = $('#me .pm-v'); if (v) v.innerHTML = weekBars(x); } });
     const [t, pop, lim] = await Promise.all([j(`/api/today?tz=${tz()}`), j('/api/popover'), j('/api/card/limits')]);
     if (!t) { if (!$('#pp').children.length) $('#pp').innerHTML = '<p class="pm-wait">Puddle is starting…</p>'; return; }

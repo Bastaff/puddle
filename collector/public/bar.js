@@ -1,6 +1,14 @@
 (() => {
   const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search);
-  if (!q.has('embed') || parent === window) return;
+  if (!q.has('embed')) return;
+  document.documentElement.classList.add('still');
+  const ACT = 'main :is(a[href], button, summary, [role="button"], [role="link"], [data-go], [data-kgo])';
+  let soon = 0;
+  const still = () => { soon = 0; for (const el of document.querySelectorAll(ACT)) { el.removeAttribute('href'); if (el.getAttribute('tabindex') !== '-1') el.tabIndex = -1; } };
+  new MutationObserver(() => { soon ||= requestAnimationFrame(still); }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['href', 'tabindex'] });
+  for (const t of ['click', 'auxclick', 'dblclick']) addEventListener(t, (e) => { if (e.target.closest?.('main')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('main')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  if (parent === window) return;
   document.documentElement.classList.add('embed');
   document.head.append(Object.assign(document.createElement('base'), { target: '_top' }));
   let last = 0;
@@ -23,7 +31,7 @@
   const meHref = helper ? '/' : appMe || '/?home=1';
   const teamHere = q.get('team') || (location.pathname.match(/^\/team\/([0-9a-f-]{36})/) || [])[1] || null;
   const here = page === 'me' ? 'me' : page === 'settings' ? 'settings'
-    : q.get('demo') === '1' ? '' : teamHere ? 'team:' + teamHere
+    : q.get('demo') === '1' ? (q.get('crew') ? '' : 'demo') : teamHere ? 'team:' + teamHere
     : !helper && ['/', '/person', '/project', '/work'].includes(location.pathname) ? 'me' : '';
 
   const I = {
@@ -34,9 +42,10 @@
     gear: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(0 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(45 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(90 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(135 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(180 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(225 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(270 12 12)"/><rect x="9.9" y="1.4" width="4.2" height="5.2" rx="1.6" transform="rotate(315 12 12)"/><path fill-rule="evenodd" d="M12 4.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15Zm0 4.4a3.1 3.1 0 1 0 0 6.2 3.1 3.1 0 0 0 0-6.2Z"/></svg>',
   };
 
-  const has = { share: page === 'me', demo: page === 'team', arrange: dash, learn: dash, sound: page === 'team', range: dash };
-  const rangeNow = (() => { try { const r = page === 'team' ? JSON.parse(store.get('cu2') || '{}').range || '7d' : (sessionStorage.getItem('pv-range') || '7d'); return r === 'today' ? '7d' : r; } catch { return '7d'; } })();
+  const work = ['/work', '/project'].includes(location.pathname);
+  const has = { share: page === 'me', demo: page === 'team' && document.body?.hasAttribute('data-demo'), arrange: dash, learn: dash, sound: page === 'team', range: dash || work };
   const ranges = [['1d', '1D', 'One day'], ['7d', '7D', 'Last 7 days'], ['30d', '30D', 'Last 30 days'], ['90d', '90D', 'Last 90 days']];
+  const rangeNow = (() => { try { const r = page === 'team' ? JSON.parse(store.get('cu2') || '{}').range || '7d' : (work && ranges.some(([k]) => k === q.get('range')) ? q.get('range') : sessionStorage.getItem('pv-range') || '7d'); return r === 'today' ? '7d' : r; } catch { return '7d'; } })();
   const CARET = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 4.6 6 7.6l3-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const keep = [...bar.children];
   const settingsHref = helper ? site('/settings') : '/settings';
@@ -54,10 +63,11 @@ ${has.arrange ? `<button class="icon-btn lay-btn" id="arrange-btn" type="button"
 ${has.learn ? `<button class="icon-btn learn-btn" id="learn-btn" type="button" data-tuck="2" aria-pressed="false" aria-label="Explain this page" data-learn="bar:learn" title="Explain this page">${I.learn}</button>` : ''}
 ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" data-tuck="1" aria-pressed="false" aria-label="Sounds" data-learn="bar:sound" title="Sounds">${I.sound}</button>` : ''}
 <button class="icon-btn theme-btn" id="theme-btn" type="button" data-tuck="4" aria-label="Theme" title="Theme" data-learn="bar:theme">${I.theme}</button>
+<span class="you-wrap" hidden><button class="icon-btn you-btn${here === 'settings' ? ' on' : ''}" id="you-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="you-pk" aria-label="Settings" title="Settings"><span></span></button></span>
 <a class="icon-btn settings-btn${here === 'settings' ? ' on' : ''}" id="settings-btn" href="${settingsHref}" aria-label="Settings" title="Settings"${here === 'settings' ? ' aria-current="page"' : ''}>${I.gear}</a>
 <button class="icon-btn more-btn${here === 'settings' ? ' on' : ''}" id="more-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Settings and more" title="Settings and more" hidden>${I.gear}${CARET}</button>
 </span>`;
-  for (const k of keep) bar.querySelector('#settings-btn').before(k);
+  for (const k of keep) bar.querySelector('.you-wrap').before(k);
 
   const nav = bar.querySelector('#site-nav');
   let offline = !navigator.onLine;
@@ -99,12 +109,13 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
   document.addEventListener('pointerdown', (e) => { if (openPop && !openPop.panel.contains(e.target) && !openPop.btn.contains(e.target)) closePop(); });
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && openPop) closePop(true); });
 
-  function teamMenu(teams) {
+  function teamMenu(teams, demo) {
     const menu = Object.assign(document.createElement('div'), { className: 'place-menu', role: 'menu' });
     const search = teams.length >= 8;
     menu.innerHTML = `${search ? '<input class="pm-find" type="search" placeholder="Find a team" aria-label="Find a team">' : ''}
       <div class="pm-list">${teams.map((t) => `<a role="menuitem" href="${teamHref(t)}" data-k="team:${esc(t.id)}" data-name="${esc(t.name.toLowerCase())}" class="${here === 'team:' + t.id ? 'on' : ''}"${here === 'team:' + t.id ? ' aria-current="page"' : ''}>${esc(t.name)}</a>`).join('')}</div>
       <div class="pm-sep"></div>
+      ${demo ? `<a role="menuitem" href="${site('/?demo=1')}" data-k="demo" class="${here === 'demo' ? 'on' : ''}"${here === 'demo' ? ' aria-current="page"' : ''}>Demo team</a>` : ''}
       <a role="menuitem" href="${site('/team/new')}" data-k="start" class="pm-new">Start a team</a>
 `;
     const find = menu.querySelector('.pm-find');
@@ -120,11 +131,11 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
     const shown = teams.find((t) => here === 'team:' + t.id) || teams.find((t) => t.id === lastTeam.get()) || teams[0];
     let html = link(meHref, 'Me', 'me');
     for (const t of teams) if (t === shown || t.canView !== false) html += link(teamHref(t), `<span class="pl-name">${esc(t.name)}</span>`, 'team:' + t.id, t === shown ? 'team' : 'team extra', t.name);
-    if (teams.length) html += `<button type="button" class="caret" aria-haspopup="menu" aria-expanded="false" aria-label="${teams.length > 1 ? `All ${teams.length} teams` : 'Teams'}" title="${teams.length > 1 ? `All ${teams.length} teams` : 'Teams'} · start a team">${CARET}</button>`;
+    if (teams.length || d?.demo) html += `<button type="button" class="caret" aria-haspopup="menu" aria-expanded="false" aria-label="${teams.length > 1 ? `All ${teams.length} teams` : 'Teams'}" title="${teams.length > 1 ? `All ${teams.length} teams` : 'Teams'} · start a team">${CARET}</button>`;
     else if (d && d.signedOut && d.signIn) html += `<a href="${esc(d.signIn)}" data-k="signin" class="add" title="Sign in to start or join a team">+ Team</a>`;
     else if (d && !d.signedOut) html += link(site('/team/new'), '+ Team', 'start', 'add', 'Start a team');
     nav.innerHTML = html;
-    const caret = nav.querySelector('.caret'); if (caret) popup(caret, () => teamMenu(teams));
+    const caret = nav.querySelector('.caret'); if (caret) popup(caret, () => teamMenu(teams, d?.demo));
     paintOffline();
     fit();
     if (trailOn) paintTrail();
@@ -135,17 +146,18 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
   if (rp && rpBtn) {
     const pop = popup(rpBtn, () => ({ panel: rp, first: rp.querySelector('[aria-pressed="true"]') }));
     const prev = bar.querySelector('#day-prev'), next = bar.querySelector('#day-next'), W = () => globalThis.PuddleWhen;
-    const label = () => {
+    const label = (refit) => {
       const b = rp.querySelector('[aria-pressed="true"]'), day = b?.dataset.r === '1d' && W();
       if (b) rpBtn.querySelector('.rp-now').textContent = day ? W().dayLabel() : b.querySelector('b').textContent;
       prev.hidden = next.hidden = !day; next.disabled = Boolean(day) && W().dayOff() >= 0;
+      if (refit === true) fit();
     };
-    const step = (n) => { if (prev.hidden || (n > 0 && next.disabled)) return; W().setDay(W().dayOff() + n); label(); };
+    const step = (n) => { if (prev.hidden || (n > 0 && next.disabled)) return; W().setDay(W().dayOff() + n); label(true); };
     prev.onclick = () => step(-1); next.onclick = () => step(1);
     addEventListener('keydown', (e) => { if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.('input, textarea, select, [contenteditable]')) return; if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1); });
     rp.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b?.dataset.r === '1d' && b.getAttribute('aria-pressed') !== 'true') try { sessionStorage.setItem('pv-day', '0'); } catch {} }, true);
     rp.addEventListener('click', (e) => { if (e.target.closest('button')) setTimeout(() => pop.close(true)); });
-    new MutationObserver(label).observe(rp, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
+    new MutationObserver(() => label(true)).observe(rp, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
     label();
   }
 
@@ -155,6 +167,10 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
   const CHECK = '<i class="gm-on" aria-hidden="true">✓</i>';
   function gearMenu() {
     const m = Object.assign(document.createElement('div'), { className: 'place-menu gear-menu', role: 'menu' });
+    fillMenu(m, { done: closePop });
+    return { panel: m, owned: true };
+  }
+  function fillMenu(m, { done, colour = null }) {
     const row = (el, label, extra = '') => `<button type="button" role="menuitem" data-for="${el.id}"${el.getAttribute('aria-disabled') === 'true' ? ' aria-disabled="true"' : ''}><span>${label}</span>${extra}</button>`;
     const theme = globalThis.PuddleTheme?.get?.() || 'auto';
     const LABELS = { 'arrange-btn': 'Arrange this page', 'learn-btn': 'Explain this page', 'demo-btn': 'Demo team', 'share-live': 'Share live' };
@@ -163,18 +179,21 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
         : el.id === 'sound-btn' ? row(el, 'Sounds', `<em>${pressed(el) ? 'On' : 'Off'}</em>`)
           : row(el, LABELS[el.id] || el.getAttribute('aria-label') || el.textContent.trim(), pressed(el) ? CHECK : ''));
     m.innerHTML = `${items.join('')}${items.length ? '<div class="pm-sep"></div>' : ''}
-      <a role="menuitem" href="${esc(settingsBtn.getAttribute('href'))}" data-k="settings" class="${here === 'settings' ? 'on' : ''}">Settings</a>`;
-    m.addEventListener('click', (e) => {
+      ${colour ? '<button type="button" role="menuitem" data-colour><span>Colour</span><i class="gm-sw" aria-hidden="true"></i></button>' : ''}
+      <a role="menuitem" href="${esc(settingsBtn.getAttribute('href'))}" data-k="settings" class="${here === 'settings' ? 'on' : ''}"${settingsBtn.getAttribute('aria-disabled') === 'true' ? ' aria-disabled="true"' : ''}>Settings</a>`;
+    m.onclick = (e) => {
       const t = e.target.closest('[data-pick-theme]'); if (t) { globalThis.PuddleTheme?.set(t.dataset.pickTheme); for (const b of m.querySelectorAll('[data-pick-theme]')) b.setAttribute('aria-pressed', String(b === t)); return; }
-      const b = e.target.closest('[data-for]'); if (b) { if (b.getAttribute('aria-disabled') === 'true') return; closePop(true); bar.querySelector('#' + b.dataset.for)?.click(); return; }
+      if (colour && e.target.closest('[data-colour]')) { colour(); return; }
+      const b = e.target.closest('[data-for]'); if (b) { if (b.getAttribute('aria-disabled') === 'true') return; done(true); bar.querySelector('#' + b.dataset.for)?.click(); return; }
       const a = e.target.closest('a'); if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
       if (settingsBtn.getAttribute('aria-disabled') === 'true') { e.preventDefault(); nudge(); return; }
-      closePop(); for (const x of nav.querySelectorAll('a.on')) x.classList.remove('on'); more.classList.add('on'); opening();
-    });
-    return { panel: m, owned: true };
+      done(); for (const x of nav.querySelectorAll('a.on')) x.classList.remove('on'); (signed() ? you : more).classList.add('on'); opening();
+    };
   }
   popup(more, gearMenu);
-  const markMore = () => more.classList.toggle('lit', tools.some((el) => el.classList.contains('tucked') && el.id !== 'sound-btn' && pressed(el)));
+  const youWrap = bar.querySelector('.you-wrap'), you = bar.querySelector('#you-btn');
+  const signed = () => !youWrap.hidden;
+  const markMore = () => { const lit = tools.some((el) => el.classList.contains('tucked') && el.id !== 'sound-btn' && pressed(el)); more.classList.toggle('lit', lit); you.classList.toggle('lit', lit); };
   new MutationObserver(markMore).observe(bar, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
 
   const sub = Object.assign(document.createElement('nav'), { className: 'subbar', id: 'trail' });
@@ -203,23 +222,24 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
   sub.addEventListener('click', (e) => { const a = e.target.closest('a'); if (a && !(e.metaKey || e.ctrlKey || e.shiftKey || e.button)) opening(); });
   paintTrail();
 
-  const over = () => bar.scrollWidth > bar.clientWidth + 1;
+  const over = () => bar.scrollWidth > bar.clientWidth + 1 || (!bar.classList.contains('tight') && nav.scrollWidth > nav.clientWidth + 1);
   const tuck = (el) => () => el.classList.add('tucked');
   const narrower = [...tools.map(tuck), () => bar.classList.add('quiet'), () => bar.classList.add('squeeze'), () => bar.classList.add('mark-only'), () => bar.classList.add('tight')];
   function fit() {
     bar.classList.remove('quiet', 'squeeze', 'mark-only', 'tight'); for (const el of tools) el.classList.remove('tucked');
-    more.hidden = true; settingsBtn.hidden = false;
+    more.hidden = true; settingsBtn.hidden = signed();
     const extra = [...nav.querySelectorAll('a.extra')];
     for (const a of extra) a.classList.remove('gone');
     for (const a of extra.reverse()) { if (!over()) break; a.classList.add('gone'); }
     for (let i = 0; i < narrower.length && over(); i++) {
       narrower[i]();
-      if (i < tools.length) { more.hidden = false; settingsBtn.hidden = true; }
+      if (i < tools.length) { more.hidden = signed(); settingsBtn.hidden = true; }
     }
     markMore();
   }
   if (typeof ResizeObserver === 'function') { let w = 0; new ResizeObserver(([e]) => { const nw = Math.round(e.contentRect.width); if (nw !== w) { w = nw; if (openPop) closePop(); fit(); } }).observe(bar); }
   document.fonts?.ready.then(fit);
+  new MutationObserver(fit).observe(youWrap, { attributes: true, attributeFilter: ['hidden'] });
 
   const st = { stream: null, fetched: 'ok', check: null, since: Date.now(), trouble: 0 };
   const GRACE = 30_000;
@@ -294,7 +314,7 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
 
   globalThis.PuddleBar = {
     page, here,
-    nav(d) { if (!d) return; if (d.slow) { paintNav(known); return; } if (d.offline) offline = true; else if (navigator.onLine) offline = false; known = d.offline ? (d.teams?.length ? d : known) : d; if (!d.offline) store.set('puddle-nav', JSON.stringify(d)); paintNav(known); paintStatus(); },
+    nav(d) { if (!d) return; if (d.slow) { paintNav(known); return; } if (d.offline) offline = true; else if (navigator.onLine) offline = false; known = d.offline ? (d.teams?.length ? d : known) : d; if (!d.offline) store.set('puddle-nav', JSON.stringify(d)); paintNav(known); paintStatus(); if (!d.signedOut && !d.offline) globalThis.PuddleColour?.signedIn?.(); },
     stream(on) { st.stream = on; if (on) st.since = Date.now(); paintStatus(); },
     fetched(how) { st.fetched = how; if (how === 'ok') st.since = Date.now(); paintStatus(); },
     check() {},
@@ -310,12 +330,13 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
     from: (name) => `back=${encodeURIComponent(location.pathname + location.search)}&bt=${encodeURIComponent(String(name || '').slice(0, 40))}`,
     teamName: (id) => (known?.teams || []).find((t) => t.id === id)?.name || null,
     title(t) { title = t ? String(t) : null; trailOn = trailOn || Boolean(title); paintTrail(); },
+    menu(el, o) { closePop(); fillMenu(el, o); },
   };
   paintStatus();
 
   if (!(helper && page === 'settings')) {
     const fb = Object.assign(document.createElement('div'), { className: 'fb' });
-    fb.innerHTML = `<button type="button" class="fb-btn" aria-expanded="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path opacity=".28" d="M3.5 6A3.5 3.5 0 0 1 7 2.5h10A3.5 3.5 0 0 1 20.5 6v7a3.5 3.5 0 0 1-3.5 3.5h-5.2l-4.4 3.6c-.7.6-1.7.1-1.7-.8v-2.8A3.5 3.5 0 0 1 3.5 13z"/><rect x="7.5" y="7" width="9" height="2.2" rx="1.1"/><rect x="7.5" y="10.6" width="5.5" height="2.2" rx="1.1"/></svg>Feedback</button>
+    fb.innerHTML = `<button type="button" class="fb-btn" aria-expanded="false" title="Feedback"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path opacity=".28" d="M3.5 6A3.5 3.5 0 0 1 7 2.5h10A3.5 3.5 0 0 1 20.5 6v7a3.5 3.5 0 0 1-3.5 3.5h-5.2l-4.4 3.6c-.7.6-1.7.1-1.7-.8v-2.8A3.5 3.5 0 0 1 3.5 13z"/><rect x="7.5" y="7" width="9" height="2.2" rx="1.1"/><rect x="7.5" y="10.6" width="5.5" height="2.2" rx="1.1"/></svg><span>Feedback</span></button>
 <form class="fb-card" hidden>
   <b>Feedback</b>
   <span class="fb-sub">Puddle is new. Tell us what works, what doesn't and what's missing.</span>

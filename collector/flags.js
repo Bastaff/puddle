@@ -140,7 +140,7 @@ export function rejectRule(asks, rejects) {
 
 export function contextRule(autoCompactions, sessions) {
   if (autoCompactions < 3 || autoCompactions / Math.max(1, sessions) < 0.5) return null;
-  return { kind: 'context', level: 'info', text: `Conversations got so long Claude had to squeeze them ${autoCompactions} times (in ${sessions} conversations). Starting a new one per task helps`, evidence: { autoCompactions, sessions } };
+  return { kind: 'context', level: 'info', text: `Context full ${autoCompactions} times in ${sessions} conversations. Starting a new one per task helps`, evidence: { autoCompactions, sessions } };
 }
 
 export function heavyRule(now, usual) {

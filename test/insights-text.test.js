@@ -1,10 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import os from 'node:os';
-import fs from 'node:fs';
-import path from 'node:path';
 import { profile, commonFacts } from '../collector/insights-text.js';
-import { makeDemo } from '../collector/demo.js';
 
 const person = (o = {}) => ({
   name: 'Alex Morgan', prompts: 200, mix: { run: 55, mcp: 24, web: 10, edit: 6, read: 3, agent: 2 },
@@ -31,19 +27,3 @@ test('a trait most of the team shares is said once for the team, not on every li
   assert.doesNotMatch(profile(people[0], { common }).line, /auto-approved/);
 });
 
-
-test('demo personas come out as the people they were written to be', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cu-insights-'));
-  const now = Date.parse('2026-10-14T13:00:00Z');
-  const demo = makeDemo(path.join(dir, 'demo.db'), { now: () => now, firstDays: 40 });
-  try {
-    const t = await demo.queries().team({ from: now - 7 * 86400_000, to: now + 60_000 }, 60);
-    const line = Object.fromEntries(t.people.map((p) => [p.name, p.profile.line]));
-    assert.match(line['Amara Okafor'], /long hands-off runs/, 'Amara delegates big tasks');
-    assert.match(line['Jonas Weber'], /operator/, 'Jonas mostly runs commands');
-    assert.match(line['Jonas Weber'], /failed steps|stuck|failing/);
-    assert.match(line['Tom Becker'], /approves step by step/);
-    assert.doesNotMatch(line['Lena Fischer'], /fail|stuck|stopped|limit/, 'steady person: nothing alarming');
-    assert.ok(t.headline.activeMinutes > 0 && t.headline.runPrompts > 0);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});

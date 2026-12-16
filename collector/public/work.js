@@ -1,83 +1,103 @@
-const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search), team = q.get('team'), demo = q.get('demo') === '1';
-const RANGES = { '1d': ['1D', 1], '7d': ['7D', 7], '30d': ['30D', 30], '90d': ['90D', 90] };
-let range = RANGES[q.get('range')] ? q.get('range') : '7d', page = Math.max(1, Number(q.get('page')) || 1);
-const SORTS = { recent: 'Newest', time: 'Longest worked', tokens: 'Most tokens', cost: 'Most spent' };
-const HINT = {
-  time: 'Time worked: the minutes the agent was busy in this conversation (gaps over 5 minutes left out)',
-  tokens: 'Tokens: everything its prompts used, input, output, cache read and cache write together. Open it to see them apart',
-  cost: 'Spent: what its model calls cost, at API prices',
-  last: 'Last: when it was last worked on',
-};
-let person = q.get('person') || '', project = q.get('project') || '', sort = SORTS[q.get('sort')] ? q.get('sort') : 'recent', data = null;
-const el = document.getElementById('work');
-const { esc, usd, big, clock, leaf: short } = globalThis.PuddleFmt;
-const k = (v) => (v == null ? '–' : big(v));
-const hmm = (m) => `${clock(m)} h`;
-const ago = (t) => (t ? `${globalThis.PuddleFmt.ago(t)} ago` : '');
-const SLOTS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s7)', 'var(--s8)'];
-const colorOf = (u) => SLOTS[Math.max(0, (data?.team || []).findIndex((p) => p.user_key === u)) % SLOTS.length];
-const nameOf = (u) => (data?.team || []).find((p) => p.user_key === u)?.name || 'someone';
-const initials = (u) => nameOf(u).split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-const avatar = (u) => `<i class="prj-av" style="background:${colorOf(u)}" title="${esc(nameOf(u))}">${esc(initials(u))}</i>`;
-const scope = demo ? 'demo=1&' : team ? `team=${encodeURIComponent(team)}&` : '';
-globalThis.PuddleBar?.title('Conversations');
-const untitled = (c) => (c.last ? `Conversation on ${new Date(c.last).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}` : 'Conversation');
-const open = (c) => `/project?${scope}p=${encodeURIComponent(c.project)}&c=${encodeURIComponent(c.session_id)}&${globalThis.PuddleBar?.from('Conversations') || ''}`;
+const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search);
+const RANGES = ['1d', '7d', '30d', '90d'];
+const W = globalThis.PuddleWorkTree, S = globalThis.PuddleWorkSite, leaf = globalThis.PuddleFmt.leaf;
+let range = RANGES.includes(q.get('range')) ? q.get('range') : (() => { try { return RANGES.includes(sessionStorage.getItem('pv-range')) ? sessionStorage.getItem('pv-range') : '7d'; } catch { return '7d'; } })();
+const person = q.get('person'), project = q.get('project') ?? q.get('p'), session = q.get('session') ?? q.get('c'), sub = q.get('sub');
+const el = document.getElementById('work'), provider = S.provider();
+const top = document.querySelector('.top') || document.querySelector('header.bar');
+if (top) new ResizeObserver(() => el.style.setProperty('--wt-top', `${top.getBoundingClientRect().height}px`)).observe(top);
 
-function remember() {
+function remember(extra = {}) {
   const u = new URL(location.href);
-  for (const [key, v] of [['range', range], ['page', page > 1 ? page : ''], ['person', person], ['project', project], ['sort', sort === 'recent' ? '' : sort]]) if (v) u.searchParams.set(key, v); else u.searchParams.delete(key);
+  if (location.pathname !== '/work') u.pathname = '/work';
+  for (const k of ['p', 'c']) u.searchParams.delete(k);
+  for (const [k, v] of Object.entries({ range, ...extra })) if (v != null) u.searchParams.set(k, v); else u.searchParams.delete(k);
   history.replaceState(null, '', u);
 }
+const headRange = document.querySelector('header.bar #range');
+const paintRange = () => { for (const b of headRange?.querySelectorAll('button') || []) b.setAttribute('aria-pressed', String(b.dataset.r === range)); };
+const onRange = (r) => { range = r; try { sessionStorage.setItem('pv-range', r); } catch {} remember(); paintRange(); };
+for (const b of headRange?.querySelectorAll('button') || []) b.onclick = () => { if (b.dataset.r === range) return; onRange(b.dataset.r); tree?.setRange(range); };
+let again = null;
+addEventListener('puddle-day', () => { if (range === '1d' && again) { tree?.destroy(); again(); } });
+paintRange();
+const onBack = () => {
+  const b = q.get('back');
+  let same = false; try { same = Boolean(document.referrer) && new URL(document.referrer).origin === location.origin; } catch {}
+  if (same && history.length > 1) history.back();
+  else location.href = b && b.startsWith('/') && !b.startsWith('//') && !b.startsWith('/\\') ? b : '/';
+};
 
-function draw() {
-  const d = data, from = d.total ? (d.page - 1) * d.per + 1 : 0, to = Math.min(d.total, d.page * d.per);
-  const opt = (v, label, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(label)}</option>`;
-  el.innerHTML = `
-    <section class="card prj-head">
-      
-      <div class="prj-title"><h1>Conversations</h1><span class="muted">${esc(SORTS[sort].toLowerCase())} first</span>
-        <div class="prj-ranges" role="group" aria-label="Range">${Object.entries(RANGES).map(([key, [l]]) => `<button type="button" data-r="${key}" aria-pressed="${key === range}">${l}</button>`).join('')}</div></div>
-      <div class="cv-filters">
-        ${d.people.length > 1 || person ? `<label><span>Person</span><select id="w-person">${opt('', 'Everyone', !person)}${d.people.map((u) => opt(u, nameOf(u), u === person)).join('')}</select></label>` : ''}
-        <label><span>Project</span><select id="w-project">${opt('', 'All projects', !project)}${d.projects.map((p) => opt(p, short(p), p === project)).join('')}</select></label>
-        <label><span>Order by</span><select id="w-sort">${Object.entries(SORTS).map(([key, l]) => opt(key, l, key === sort)).join('')}</select></label>
-      </div>
-    </section>
-    <section class="card">
-      ${d.rows.length ? `<div class="cv-list"><div class="cv-c cv-head" aria-hidden="true"><i class="cv-sp"></i><span class="rc-t">Conversation</span>
-        ${[['time', 'Time', 'cv-n cv-time'], ['tokens', 'Tokens', 'cv-n cv-tok'], ['cost', 'Spent', 'cv-n'], ['last', 'Last', 'rc-a']].map(([key, l, cls]) => `<span class="${cls}${sort === key || (key === 'last' && sort === 'recent') ? ' on' : ''}" title="${esc(HINT[key])}">${l}</span>`).join('')}</div>
-        ${d.rows.map((c) => `<a class="cv-c" href="${esc(open(c))}">
-        ${avatar(c.user_key)}<span class="rc-t"><b>${esc(c.title || untitled(c))}</b><small>${esc(nameOf(c.user_key))} · <span title="${esc(c.project)}">${esc(short(c.project))}</span></small></span>
-        <span class="cv-n cv-time" title="${esc(HINT.time)}">${c.minutes ? hmm(c.minutes) : '–'}</span><span class="cv-n cv-tok" title="${c.tok.toLocaleString()} tokens">${k(c.tok)}</span>
-        <b class="cv-n" title="$${c.cost.toFixed(2)} at API prices · ${c.prompts} prompt${c.prompts === 1 ? '' : 's'}">${usd(c.cost)}</b><span class="rc-a" title="${c.last ? esc(new Date(c.last).toLocaleString()) : ''}">${ago(c.last)}</span></a>`).join('')}</div>`
-        : '<p class="muted">No conversations in this range.</p>'}
-      ${d.pages > 1 ? `<nav class="cv-pager" aria-label="Pages">
-        <button type="button" data-p="${d.page - 1}"${d.page <= 1 ? ' disabled' : ''}>‹ Previous</button>
-        <span class="muted">${from}–${to} of ${d.total}</span>
-        <button type="button" data-p="${d.page + 1}"${d.page >= d.pages ? ' disabled' : ''}>Next ›</button></nav>` : d.total ? `<p class="muted small cv-count">${d.total} conversation${d.total === 1 ? '' : 's'}</p>` : ''}
-    </section>`;
+let tree = null;
+const POLL = 60_000, BUDGET = 1, FEED_SHARE = 0.2;
+let fed = false, live = false, beatMs = POLL, beatTimer = 0, lastBeat = Date.now(), lastSlot = null, owed = false;
+const beatNow = async (beat, slot = null) => { lastBeat = Date.now(); lastSlot = slot; const n = await tree?.update(beat ? { beat } : undefined); if (fed && Number.isFinite(n)) beatMs = Math.max(POLL, Math.ceil(Math.max(1, n) / (BUDGET * (1 - FEED_SHARE))) * 60_000); plan(); };
+function plan() {
+  clearTimeout(beatTimer);
+  const on = fed && live, B = on ? beatMs : POLL, at = !on ? lastBeat + B : lastSlot?.[0] === B ? (lastSlot[1] + 1) * B : Math.ceil((lastBeat + B) / B) * B;
+  beatTimer = setTimeout(() => { if (document.hidden) { owed = true; return; } const n = Math.floor(Date.now() / B); beatNow(on ? `${B}.s${n}` : null, on ? [B, n] : null); }, Math.max(0, at - Date.now()));
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && owed) { owed = false; beatNow(null); } });
+const scopeQ = new URLSearchParams(S.scope()).toString();
+function connect() {
+  let es; try { es = new EventSource(`/api/stream${scopeQ ? `?${scopeQ}` : ''}`); } catch { return; }
+  es.onopen = () => { live = true; plan(); };
+  es.addEventListener('update', (ev) => {
+    let d = null; try { d = JSON.parse(ev.data); } catch {}
+    if (Array.isArray(d?.feed)) { if (!fed) { fed = true; plan(); } provider.feed(d.feed); }
+    else if (!document.hidden && Date.now() - lastBeat >= POLL) beatNow(null);
+  });
+  es.onerror = () => { live = false; plan(); if (es.readyState === EventSource.CLOSED) setTimeout(connect, 5000 + Math.random() * 10_000); };
+}
+connect();
+plan();
+const named = (name) => { globalThis.PuddleBar?.title(name || 'Work'); document.title = `${name || 'Work'} · Puddle`; };
+function showPerson(key, name) {
+  again = () => showPerson(key, name);
+  el.replaceChildren();
+  const box = document.createElement('div'); el.append(box);
+  named(name);
+  tree = W.person(box, { provider, get gap() { return beatMs; }, range, person: key, onName: named, pick: project != null ? { project, session: session ?? undefined, sub: sub ?? undefined } : null, onBack: globalThis.PuddleBar ? null : onBack, onRange });
   el.setAttribute('aria-busy', 'false');
-  for (const b of el.querySelectorAll('[data-r]')) b.onclick = () => { range = b.dataset.r; page = 1; load(); };
-  for (const b of el.querySelectorAll('[data-p]')) b.onclick = () => { page = Number(b.dataset.p); load(); window.scrollTo({ top: 0 }); };
-  const sel = (id, set) => { const s = el.querySelector(id); if (s) s.onchange = () => { set(s.value); page = 1; load(); }; };
-  sel('#w-person', (v) => { person = v; }); sel('#w-project', (v) => { project = v; }); sel('#w-sort', (v) => { sort = v; });
+}
+function showCard(open) {
+  again = () => showCard(open);
+  el.replaceChildren();
+  const sec = document.createElement('section'); sec.className = 'card cr'; el.append(sec);
+  globalThis.PuddleBar?.title(project != null ? leaf(project) : 'Work'); document.title = 'Work · Puddle';
+  tree = W.card(sec, { provider, get gap() { return beatMs; }, range, open, onRange, onPerson: (k, pick) => { location.href = S.href({ person: k, range, project: pick?.project, session: pick?.session }); } });
+  el.setAttribute('aria-busy', 'false');
 }
 
-let asking = null;
-async function load() {
-  remember();
-  const { from, to } = PuddleWhen.window(RANGES[range][1]);
-  const qs = new URLSearchParams({ from, to, tz: -new Date().getTimezoneOffset(), page, ...(sort !== 'recent' ? { sort } : {}), ...(person ? { person } : {}), ...(project ? { project } : {}), ...(team ? { team } : {}), ...(demo ? { demo: '1' } : {}) });
-  asking?.abort();
-  const mine = asking = new AbortController();
-  const r = await fetch(`/api/work?${qs}`, { signal: mine.signal }).catch(() => null);
-  if (mine.signal.aborted) return;
-  if (!r || !r.ok) { el.innerHTML = `<section class="card"><p class="muted">Could not load the conversations.</p></section>`; return; }
-  const fresh = await r.json().catch(() => null);
-  if (mine.signal.aborted || !fresh) return;
-  data = fresh;
-  page = data.page;
-  draw(); globalThis.PuddleHeal?.drawn();
+const shared = new Map(), ask = provider.tree.bind(provider);
+provider.tree = (q) => { const k = q.person == null && q.project == null && q.session == null && !q.all && !q.open && !q.beat ? q.range : null, p = k != null && shared.get(k); if (p) { shared.delete(k); return p; } return ask(q); };
+async function find() {
+  for (const r of RANGES.slice(RANGES.indexOf(range))) {
+    const asked = ask({ range: r }); shared.set(r, asked);
+    const ppl = (await asked.catch(() => null))?.rows || [];
+    if (person != null && project == null) return { r, keys: [person], name: ppl.find((p) => p.key === person)?.name };
+    if (project == null) { if (ppl.length === 1) return { r, keys: [ppl[0].key], name: ppl[0].name }; if (ppl.length) return { r, keys: [] }; continue; }
+    const pool = person != null ? ppl.filter((p) => p.key === person) : ppl;
+    const has = (await Promise.all(pool.map(async (p) => ((await provider.tree({ range: r, person: p.key, all: true }).catch(() => null))?.rows || []).some((x) => x.name === project) ? p : null))).filter(Boolean);
+    if (!has.length) continue;
+    if (session == null) return { r, keys: has.map((p) => p.key), name: has[0].name };
+    for (const p of has) if (((await provider.tree({ range: r, person: p.key, project, all: true }).catch(() => null))?.rows || []).some((c) => c.session === session)) return { r, keys: [p.key], name: p.name };
+  }
+  return null;
 }
-load();
+
+(async () => {
+  if (person != null && q.get('range')) {
+    remember({ person, project, session, sub });
+    showPerson(person);
+    return globalThis.PuddleHeal?.drawn();
+  }
+  const hit = await find();
+  if (hit && hit.r !== range) { range = hit.r; paintRange(); }
+  remember({ person: hit?.keys.length === 1 ? hit.keys[0] : person, project, session, sub });
+  if (hit?.keys.length === 1) showPerson(hit.keys[0], hit.name);
+  else if (person != null) showPerson(person);
+  else showCard(hit?.keys || []);
+  setTimeout(() => shared.clear(), 0);
+  globalThis.PuddleHeal?.drawn();
+})();

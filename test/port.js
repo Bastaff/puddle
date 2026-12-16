@@ -14,3 +14,5 @@ export async function freePort(span = 1) {
   }
   throw new Error(`no ${span} free ports in a row`);
 }
+
+export const slow = (ms) => Math.round(ms * Math.max(1, Number(process.env.PUDDLE_TEST_SLOW) || 1));

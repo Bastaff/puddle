@@ -84,7 +84,7 @@ const today = {
     if (size === 's') return shell('today', 'Today', '', hrs(r.today.minutes), !r.today.usual ? 'worked today' : Math.abs(d) < 5 ? 'about a usual day' : `${d > 0 ? '▲' : '▼'} ${hm(Math.abs(d))} on usual`, plotBox(40, 'bleed'), '', size);
     const pill = !r.today.usual ? '' : Math.abs(d) < 5 ? '<span class="cr-pill">≈ usual</span>' : d > 0 ? `<span class="cr-pill up">▲ ${hm(d)}</span>` : `<span class="cr-pill">▼ ${hm(-d)}</span>`;
     const line = !r.today.usual ? 'worked today' : Math.abs(d) < 5 ? 'about a usual day' : d > 0 ? 'more than a usual day' : 'less than a usual day';
-    return shell('today', 'Today', 'Since midnight', `${hm(r.today.minutes)}${pill}`, line, plotBox(size === 'l' ? 130 : 40, size === 'm' ? 'bleed' : ''), keys([['Today', 'var(--s2)'], ['Usual day', 'var(--ghost)']]), size);
+    return shell('today', 'Today', 'Since midnight', `${hm(r.today.minutes)}${pill}`, line, plotBox(size === 'l' ? 130 : 40, size === 'm' ? 'bleed' : ''), keys([['Today', 'var(--you)'], ['Usual day', 'var(--ghost)']]), size);
   },
   draw(card, ctx, opt) {
     const { r } = ctx, { hover } = opt, b = box(card); if (!b) return;
@@ -97,7 +97,7 @@ const today = {
       const u = typ[h] || 0, t = byHour[h] || 0, x = h * slot + G / 2;
       out += `<g data-h="${h}" class="cr-col"><rect x="${h * slot}" y="${TOP}" width="${slot}" height="${H}" fill="transparent"/>`;
       if (u > 0) out += bar(x, y(u), w, TOP + H - y(u), 'var(--ghost)');
-      if (t > 0) out += bar(x, y(t), w, TOP + H - y(t), 'var(--s2)', ` class="cr-bar" style="--d:${h}"`);
+      if (t > 0) out += bar(x, y(t), w, TOP + H - y(t), 'var(--you)', ` class="cr-bar" style="--d:${h}"`);
       out += '</g>';
     }
     const nx = Math.min(b.W - 1, (nowH / 24) * b.W);
@@ -105,7 +105,7 @@ const today = {
     if (!small) out += `<text x="${Math.min(b.W - 16, Math.max(16, nx))}" y="${TOP - 8}" text-anchor="middle" class="cr-lab b">NOW</text>` + [0, 6, 12, 18].map((h) => `<text x="${h ? h * slot : 14}" y="${TOP + H + 18}" class="cr-lab"${h ? ' text-anchor="middle"' : ''}>${hh(h)}</text>`).join('');
     paint(b, b.H, out, 'Today hour by hour, over a usual day');
     anim(card, 'today');
-    if (hover) for (const g of b.el.querySelectorAll('[data-h]')) hover(g, () => { const h = +g.dataset.h; return tip(`${hh(h)}–${hh((h + 1) % 24)}`, [['Today', hm(byHour[h] || 0), 'var(--s2)'], ['Usual day', hm(typ[h] || 0), 'var(--ghost)']]); });
+    if (hover) for (const g of b.el.querySelectorAll('[data-h]')) hover(g, () => { const h = +g.dataset.h; return tip(`${hh(h)}–${hh((h + 1) % 24)}`, [['Today', hm(byHour[h] || 0), 'var(--you)'], ['Usual day', hm(typ[h] || 0), 'var(--ghost)']]); });
     keep(b.el, () => today.draw(card, ctx, opt));
   },
 };
@@ -116,7 +116,7 @@ const agent = {
     const work = sum(ds.map((d) => d.agent || 0)), you = sum(ds.map((d) => d.you || 0)), all = sum(ds.map((d) => d.agentHours || 0)), peak = Math.max(0, ...ds.map((d) => d.peak || 0));
     if (!work && !you) return none('agent', 'Hours', period, '0 min', 'no agent time yet', size);
     const line = size === 's' ? `you put in ${hrs(you)}` : `agent time · you put in ${hm(you)}`;
-    const foot = keys([['Agent time', 'var(--s1)', hm(work)], ['Your time', 'var(--s2)', hm(you)], ...(all > work + 1 ? [['All agents combined', 'var(--ghost)', hrs(all)]] : [])])
+    const foot = keys([['Agent time', 'var(--s1)', hm(work)], ['Your time', 'var(--you)', hm(you)], ...(all > work + 1 ? [['All agents combined', 'var(--ghost)', hrs(all)]] : [])])
       + (peak > 1 ? `<p class="cr-note">Peak: <b>${peak}</b> agents at once</p>` : '');
     return shell('agent', 'Hours', period, hrs(work), line, plotBox(size === 'l' ? 140 : 40, size === 'm' ? 'bleed' : ''), foot, size);
   },
@@ -124,9 +124,9 @@ const agent = {
     const { data, win } = ctx, { hover } = opt, b = box(card); if (!b) return;
     if (sz(card) === 's') {
       const ds = data.work?.days || [], work = sum(ds.map((d) => d.agent || 0)), you = sum(ds.map((d) => d.you || 0));
-      ring(b, [[work, 'var(--s1)'], [you, 'var(--s2)']], 'The agent\'s time and yours');
+      ring(b, [[work, 'var(--s1)'], [you, 'var(--you)']], 'The agent\'s time and yours');
       anim(card, 'agent');
-      if (hover) hover(b.el, () => tip(ctx.period, [['Agent time', hm(work), 'var(--s1)'], ['Your time', hm(you), 'var(--s2)']]));
+      if (hover) hover(b.el, () => tip(ctx.period, [['Agent time', hm(work), 'var(--s1)'], ['Your time', hm(you), 'var(--you)']]));
       keep(b.el, () => agent.draw(card, ctx, opt));
       return;
     }
@@ -139,14 +139,14 @@ const agent = {
       const ax = X(i), yx = X(i) + half + G;
       return `<g data-i="${i}" class="cr-bar" style="--d:${i}"><rect x="${i * bw}" y="0" width="${bw}" height="${H}" fill="transparent"/>`
         + (c.all > c.a + 1 ? bar(ax, H - h(c.all), half, h(c.all), 'var(--ghost)') : '')
-        + bar(ax, H - h(c.a), half, h(c.a), 'var(--s1)') + bar(yx, H - h(c.y), half, h(c.y), 'var(--s2)') + '</g>';
+        + bar(ax, H - h(c.a), half, h(c.a), 'var(--s1)') + bar(yx, H - h(c.y), half, h(c.y), 'var(--you)') + '</g>';
     }).join('');
     out += ticks(bs, X, w, H + 18, b.W);
     paint(b, b.H, out, 'The agent\'s time and yours, per day');
     anim(card, 'agent');
     if (hover) for (const g of b.el.querySelectorAll('[data-i]')) hover(g, () => {
       const i = +g.dataset.i, c = cols[i];
-      return tip(bs[i].days.length > 1 ? `Week of ${bs[i].label}` : bs[i].label, !c.a && !c.y ? [['No agent time', '']] : [['Agent time', hm(c.a), 'var(--s1)'], ['Your time', hm(c.y), 'var(--s2)'],
+      return tip(bs[i].days.length > 1 ? `Week of ${bs[i].label}` : bs[i].label, !c.a && !c.y ? [['No agent time', '']] : [['Agent time', hm(c.a), 'var(--s1)'], ['Your time', hm(c.y), 'var(--you)'],
         c.all > c.a + 1 && ['All agents combined', hm(c.all), 'var(--ghost)'], c.peak > 1 && ['Peak', `${c.peak} agents at once`]]);
     });
     keep(b.el, () => agent.draw(card, ctx, opt));

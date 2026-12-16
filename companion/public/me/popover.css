@@ -20,7 +20,7 @@ html.pp-page, .pp-body { background: transparent !important; margin: 0; overflow
 .pm-week { display: flex; align-items: flex-end; gap: 2px; width: 44px; height: 14px; }
 .pm-week i { flex: 1; border-radius: 2px 2px 1px 1px; background: var(--s1); }
 .pm-week i.z { background: var(--ghost); }
-.pm-week i.today { background: var(--s2); }
+.pm-week i.today { background: var(--you, var(--s2)); }
 .pm-row:hover .pm-week i, .pm-row:focus-visible .pm-week i { background: #fff; }
 .pm-row:hover .pm-week i.z, .pm-row:focus-visible .pm-week i.z { background: rgba(255, 255, 255, .4); }
 .pm-per { font-size: 10.5px; font-weight: 800; letter-spacing: .04em; color: var(--muted); }

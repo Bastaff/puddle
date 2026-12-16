@@ -31,10 +31,10 @@ const compact = (n) => {
 };
 const dur = (ms) => (ms == null ? '—' : ms < 1000 ? `${Math.round(ms)}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s` : ms < HOUR ? `${Math.floor(ms / 60_000)}m${pad(Math.round((ms % 60_000) / 1000))}` : `${Math.floor(ms / HOUR)}h${pad(Math.floor((ms % HOUR) / 60_000))}`);
 const { esc, pad, ago } = globalThis.PuddleFmt;
-const SLOTS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s6)', 'var(--s7)', 'var(--s8)'];
 
 let people = [];
-const colorOf = (key) => SLOTS[Math.max(0, people.findIndex((p) => p.user_key === key))] || 'var(--k-other)';
+const Colour = globalThis.PuddleColour;
+const colorOf = (key) => Colour.cssOf(people.find((p) => p.user_key === key) || { user_key: key });
 const shortName = (p) => {
   const full = displayName(p), first = full.split(' ')[0], others = people.filter((x) => x.user_key !== p?.user_key).map(displayName);
   if (!others.some((n) => n.split(' ')[0] === first) || !full.includes(' ')) return first;
@@ -56,6 +56,7 @@ function bounds() {
   return { from: w.from, to: w.to, len: w.to - w.from };
 }
 if (new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).get('demo') === '1') state.demo = true;
+else if (!document.body.hasAttribute('data-demo')) state.demo = false;
 const TEAM = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).get('team');
 const api = (u) => {
   const add = (k, v) => { u += (u.includes('?') ? '&' : '?') + k + '=' + encodeURIComponent(v); };
@@ -138,7 +139,7 @@ const AG = () => globalThis.PuddleAgents;
 
 const MACS = new Map();
 async function macs() {
-  if (state.demo || !TEAM) return;
+  if (state.demo || !TEAM || document.hidden) return;
   const m = await fetch(api('/api/macs?' + qs())).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (m) { MACS.clear(); for (const [k, v] of Object.entries(m)) MACS.set(k, v); }
 }
@@ -185,24 +186,24 @@ const sevOf = globalThis.PuddleLook.sev;
 const limRows = (p, row) => {
   return globalThis.PuddleLook.plans(p).flatMap((a) => [['5H', a.five_pct], ['7D', a.week_pct]].filter(([, v]) => v != null)
     .map(([w, v]) => { const id = AG()?.planTool(a.agent) || a.agent; return row(`<span class="pv-lim${w === '5H' ? ' short' : ''}">${AG()?.mark(id, 12) || ''}${w}</span>`, `<b${v >= 95 ? ' class="bad"' : ''}>${Math.round(v)}%</b>`, v / 100, AG()?.color(id) || sevOf(v)); })).join(''); };
-const STOPWATCH = '<svg viewBox="0 0 12 12"><circle cx="6" cy="6.5" r="4.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6 4v2.6l1.6 1M4.5 1h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 const pjSide = (x) => {
   const live = x.last && Date.now() - x.last < globalThis.TeamCards.ONLINE_MS, m = x.today || 0;
-  return `<b>${m ? hmm(Math.max(1, Math.round(m))) : '0:00'}</b><i>${live ? '<s class="live"></s>now' : x.last ? `${STOPWATCH}${ago(x.last)}` : ''}</i>`;
+  return `<b>${m ? hmm(Math.max(1, Math.round(m))) : '0:00'}</b><i>${live ? '<s class="live"></s>now' : x.last ? `${ago(x.last)} ago` : ''}</i>`;
 };
 const flagOf = (p) => { const f = globalThis.PuddleFlag?.(p.country); return f ? `<span class="sq-flag">${f}</span>` : ''; };
 function personPreview(p, ix, maxM) {
   const T = globalThis.TeamCards?.todayParts(p, ['work', 'online'].includes(nowState(p).kind)) || { big: '', day: '' };
   const row = (label, side, v, c) => `<div class="pv-row" style="--w:${Math.max(v > 0 ? 3 : 0, Math.min(100, v * 100))}%;--c:${c}"><span>${label}</span><small>${side}</small></div>`;
   const pj = p.recent || [], pmax = Math.max(1, ...pj.map((x) => x.today || 0));
-  return `<div class="ppv">
+  return `<div class="ppv" style="--you:${colorOf(p.user_key)}">
     <div class="pv-pad">
       <div class="pv-top"><b>${esc(displayName(p))}</b><small>${esc(localTime(p.timezone))}</small>${flagOf(p)}</div>
-      ${T.big}
+      <p class="pv-big"><b>${hv(p.activeMinutes)}</b><small>h</small><span class="pv-per">${esc(String(state.range || '').toUpperCase())}</span></p>
+      <div class="pv-sub">${T.big}</div>
     </div>
     ${T.day}
     ${pj.length ? `<div class="pv-rows pv-pj">${pj.map((x) => row(esc(pname(x.name)), pjSide(x), (x.today || 0) / pmax, pcol(ix.get(x.name)))).join('')}</div>` : ''}
-    <div class="pv-rows">${row('You', '', (p.work?.you || 0) / maxM, 'var(--s2)')}${limRows(p, row) || row('Limits', 'unknown', 0, 'var(--grid)')}</div>
+    <div class="pv-rows">${p.work?.you ? row(`${globalThis.TeamCards?.IC_TM || ''}${esc(shortName(p))}`, `<b>${globalThis.TeamCards?.hh(p.work.you) ?? ''}</b>`, p.work.you / maxM, colorOf(p.user_key)) : ''}${limRows(p, row) || row('Limits', 'unknown', 0, 'var(--grid)')}</div>
   </div>`;
 }
 
@@ -240,10 +241,10 @@ function renderSquares(team) {
     if (!x) { x = document.createElement('a'); x.setAttribute('role', 'listitem'); x.dataset.u = i.key; hover(x, () => personPreview(sqNow.p.get(i.key), sqNow.ix, sqNow.maxM)); }
     if (x.className !== i.cls) x.className = i.cls;
     if (x.getAttribute('href') !== i.href) x.setAttribute('href', i.href);
-    if (x._h !== i.html) { x._h = i.html; x.innerHTML = i.html; }
+    if (x._h !== i.html) { if (x._h == null) x.innerHTML = i.html; else morphKids(x, i.html); x._h = i.html; }
     return x;
   });
-  const order = () => { const n = el._next; if (!n || el.matches(':hover') || el.contains(document.activeElement)) return; el._next = null; if (n.some((x, j) => el.children[j] !== x)) el.replaceChildren(...n, ...(el._add ? [el._add] : [])); fitPeople(); };
+  const order = () => { const n = el._next; if (!n || el.matches(':hover') || el.contains(document.activeElement)) return; el._next = null; if (n.some((x, j) => el.children[j] !== x)) slide(el, () => place(el, n, el._add?.parentNode === el ? el._add : null)); fitPeople(); };
   if (!el._held) { el._held = true; el.addEventListener('mouseleave', () => setTimeout(order, 50)); el.addEventListener('focusout', () => setTimeout(order, 50)); }
   if (nodes.some((x, j) => el.children[j] !== x)) {
     const held = el.querySelector(':scope > .sq') && (el.matches(':hover') || el.contains(document.activeElement));
@@ -254,6 +255,54 @@ function renderSquares(team) {
   if (!nodes.length && !inviter()) el.innerHTML = '<div class="empty">Nobody has reported yet</div>';
   addSquare(el);
   fitPeople();
+}
+const sqTpl = document.createElement('template');
+function syncKids(a, b) {
+  const ac = [...a.childNodes], bc = [...b.childNodes];
+  bc.forEach((n, i) => {
+    const o = ac[i];
+    if (!o) a.append(n);
+    else if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName) a.replaceChild(n, o);
+    else if (o.nodeType === 1) {
+      for (const at of [...o.attributes]) if (!n.hasAttribute(at.name)) o.removeAttribute(at.name);
+      for (const at of n.attributes) if (o.getAttribute(at.name) !== at.value) o.setAttribute(at.name, at.value);
+      syncKids(o, n);
+    } else if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue;
+  });
+  for (const o of ac.slice(bc.length)) o.remove();
+}
+function morphKids(x, html) { sqTpl.innerHTML = html; syncKids(x, sqTpl.content); }
+function place(el, want, tail) {
+  const pos = new Map([...el.children].filter((c) => want.includes(c)).map((c, i) => [c, i])), tops = [], prev = new Array(want.length).fill(-1);
+  want.forEach((c, j) => {
+    const v = pos.get(c); if (v == null) return;
+    let lo = 0, hi = tops.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (pos.get(want[tops[m]]) < v) lo = m + 1; else hi = m; }
+    if (lo) prev[j] = tops[lo - 1];
+    tops[lo] = j;
+  });
+  const keep = new Set();
+  for (let j = tops.length ? tops[tops.length - 1] : -1; j >= 0; j = prev[j]) keep.add(want[j]);
+  let next = tail;
+  for (let j = want.length - 1; j >= 0; j--) { if (!keep.has(want[j])) el.insertBefore(want[j], next); next = want[j]; }
+}
+function slide(el, move) {
+  const was = new Map([...el.children].map((x) => [x, x.getBoundingClientRect()]));
+  move();
+  if (REDUCED.matches) return;
+  for (const x of el.children) {
+    const a = was.get(x); if (!a) continue;
+    for (const m of x.getAnimations()) if (m.id === 'slide') m.cancel();
+    if (x._slide) x.style.transform = x._slide = '';
+    const b = x.getBoundingClientRect(); if (a.left === b.left && a.top === b.top) continue;
+    const from = `translate(${a.left - b.left}px, ${a.top - b.top}px)`;
+    x.style.transform = x._slide = from;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (x._slide !== from) return;
+      x.style.transform = x._slide = '';
+      x.animate([{ transform: from }, { transform: 'none' }], { id: 'slide', duration: 450, easing: 'cubic-bezier(.3, .7, .2, 1)' });
+    }));
+  }
 }
 function inviter() {
   const id = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).get('team');
@@ -431,7 +480,7 @@ async function renderMap(list) {
     const st = nowState(n.p), moved = Math.hypot(n.x - n.ax, n.y - n.ay) > 3;
     if (moved) s += `<line class="leader" x1="${n.ax.toFixed(1)}" y1="${n.ay.toFixed(1)}" x2="${n.x.toFixed(1)}" y2="${n.y.toFixed(1)}"/>`;
     s += `<g class="pin ${st.kind}" data-u="${esc(n.p.user_key)}" transform="translate(${n.x.toFixed(1)},${n.y.toFixed(1)})" style="--c:${st.color}">
-      ${st.kind === 'work' ? `<circle class="halo" r="${R + 1}"/>` : ''}<circle r="${R}" fill="${colorOf(n.p.user_key)}"/><circle class="ring-out" r="${R}"/><text text-anchor="middle" dy="3.2">${esc(initials(n.p))}</text></g>`;
+      ${st.kind === 'work' ? `<circle class="halo" r="${R + 1}"/>` : ''}<circle r="${R}" fill="${colorOf(n.p.user_key)}"/><circle class="ring-out" r="${R}"/><text text-anchor="middle" dy="3.2" style="fill:${Colour.inkFor(colorOf(n.p.user_key))}">${esc(initials(n.p))}</text></g>`;
   }
   const prev = el._world && list.length ? el.querySelector('svg') : null, from = el._world;
   el._world = list.length ? null : proj;
@@ -539,12 +588,12 @@ let loading = null, again = false;
 const rangeBounds = (r) => { const w = PuddleWhen.span(r); return { from: w.from, to: w.to }; };
 const inflight = new Map();
 let viewCtl = null;
-function fetchView(r, { prefetch = false } = {}) {
+function fetchView(r, { prefetch = false, beat = null } = {}) {
   const k = PuddleWhen.key(r), hit = inflight.get(k);
-  if (!prefetch && hit && Date.now() - hit.at < 5000) { inflight.delete(k); return hit.promise; }
-  const { from, to } = rangeBounds(r);
-  const bq = new URLSearchParams({ from, to });
-  const tq = new URLSearchParams({ from, to, tz: tzMin(), parts: 'core', ...(skipped() ? { skip: skipped() } : {}) });
+  if (!prefetch && !beat && hit && Date.now() - hit.at < 5000) { inflight.delete(k); return hit.promise; }
+  const { from, to } = rangeBounds(r), bt = beat ? { beat } : {};
+  const bq = new URLSearchParams({ from, to, ...bt });
+  const tq = new URLSearchParams({ from, to, tz: tzMin(), parts: 'core', ...(skipped() ? { skip: skipped() } : {}), ...bt });
   let signal, merged;
   if (!prefetch) { if (viewCtl && viewCtl.range !== k) viewCtl.abort(); viewCtl = new AbortController(); viewCtl.range = k; signal = viewCtl.signal; }
   const opt = { signal, ...(prefetch ? { headers: { 'x-puddle-prefetch': '1' } } : {}) };
@@ -578,9 +627,19 @@ function remember(key, v) {
   } catch {  }
 }
 function recall(key) { try { const v = JSON.parse(sessionStorage.getItem(key) || 'null'); return v && Date.now() - v.at < 30 * 60_000 ? v : null; } catch { return null; } }
-async function load() {
+const BUDGET = 1, FEED_SHARE = 0.2, CHANGE_GAP = 60_000, PRESENCE_LAG = 5_000, MAX_BEAT = 300_000;
+const loadReqs = () => 1 + (state.demo ? 2 : globalThis.PuddleCards?.TEAM.length || 1) + (state.demo || !TEAM ? 0 : 1) + (work ? 1 : 0);
+const beatMs = () => Math.min(MAX_BEAT, Math.ceil(loadReqs() / (BUDGET * (1 - FEED_SHARE))) * 60_000);
+let beatTimer = 0, nextBeat = null;
+function schedule() {
+  clearTimeout(beatTimer);
+  const B = beatMs(), m = String(D?.beat || '').match(/^(\d+)\.s(\d+)$/), slot = m && Number(m[1]) === B ? Number(m[2]) : null;
+  const at = slot != null ? (slot + 1) * B : Math.ceil((lastLoad + B) / B) * B;
+  beatTimer = setTimeout(() => { if (document.hidden) { stale = true; return; } load(`${B}.s${Math.floor(Date.now() / B)}`); }, Math.max(0, at - Date.now()));
+}
+async function load(beat = null) {
   macs();
-  if (loading) { again = true; return loading; }
+  if (loading) { again = true; nextBeat = beat || nextBeat; return loading; }
   loading = (async () => {
     try {
       const key = viewKey();
@@ -595,7 +654,7 @@ async function load() {
         } else if (D) $('#grid')?.classList.add('switching');
         shownKey = key;
       }
-      const view = fetchView(state.range);
+      const view = fetchView(state.range, { beat });
       let whole = false;
       view.team?.then((team) => {
         if (whole || view.boardIn || shownKey !== key) return;
@@ -606,8 +665,8 @@ async function load() {
       }, () => {});
       const [board, team] = await view;
       whole = true;
-      D = { board, team: { ...team, ...cards.data() } };
-      lastLoad = Date.now();
+      D = { board, team: { ...team, ...cards.data() }, loaded: true, beat };
+      lastLoad = Date.now(); schedule();
       appliedUpTo = team.maxId || Math.max(0, ...(board.feed || []).map((r) => r.id || 0)); applied.clear(); addCounts(liveBuf);
       remember(key, { board, team });
       cards.seenFeed(board.feed);
@@ -628,7 +687,7 @@ async function load() {
       failed++; clearTimeout(failTimer); failTimer = setTimeout(() => load(), Math.min(60_000, 2000 * 2 ** failed));
     } finally {
       loading = null;
-      if (again) { again = false; load(); }
+      if (again) { const b = nextBeat; again = false; nextBeat = null; load(b); }
     }
   })();
   return loading;
@@ -652,6 +711,7 @@ function renderTeamCards() {
   for (const id of ['when', 'what', 'prompts', 'tokens', 'code', 'models', 'plugins']) {
     const sec = document.querySelector(`#grid > [data-card="${id}"]`);
     if (!sec || !shownCard(id)) continue;
+    if (id === 'what') { workCard(sec); continue; }
     const size = layout.size(id) || 'm';
     let html; try { html = T[id].html({ ...ctx, size }); } catch (e) { console.error(e); html = T.none(id, size); }
     const sig = `${html}|${sec.clientWidth}|${sec.clientHeight}|${Boolean(D.team.daily)}|${Boolean(D.team.dailyByUser)}|${Boolean(D.team.codeLines)}`;
@@ -670,6 +730,38 @@ function renderTeamCards() {
   }
 }
 document.addEventListener('teamcards', () => renderTeamCards());
+let work = null;
+const workScope = () => { const crew = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).get('crew'); return state.demo ? { demo: '1', ...(crew ? { crew } : {}) } : TEAM ? { team: TEAM } : {}; };
+function workCard(sec) {
+  const W = globalThis.PuddleWorkTree, S = globalThis.PuddleWorkSite; if (!W || !S) return;
+  const sk = JSON.stringify(workScope());
+  if (work && (work.sk !== sk || work.el !== sec)) { work.t.destroy(); work = null; }
+  if (!work) {
+    const scope = workScope(), provider = S.provider({ scope }), name = (k) => { const p = (D?.team.people || []).find((x) => x.user_key === k); return p ? shortName(p) : ''; };
+    for (const c of [...sec.classList]) if (/^(cr-|tk-)/.test(c)) sec.classList.remove(c);
+    delete sec.dataset.none; sec.dataset.learn = 'card:what';
+    work = { sk, el: sec, provider, D, t: W.card(sec, { provider, get gap() { return beatMs(); }, range: state.range, colorOf: (k, x) => (people.some((p) => p.user_key === k) ? colorOf(k) : Colour.cssOf(x || { user_key: k })), nameOf: name,
+      onPerson: (k, pick) => { location.href = S.href({ person: k, range: state.range, project: pick?.project, session: pick?.session, from: 'Team', scope }); } }) };
+    const more = () => { const t = sec.querySelector(':scope > .tree'); if (t) t.classList.toggle('more', t.scrollTop + t.clientHeight < t.scrollHeight - 2); };
+    sec.addEventListener('scroll', more, { passive: true, capture: true });
+    new MutationObserver(() => { if (work?.el !== sec || work.raf) return; work.raf = requestAnimationFrame(() => { work.raf = 0; fitWork(); more(); }); }).observe(sec, { childList: true, subtree: true });
+    reveal(sec);
+  } else {
+    work.t.setRange(state.range);
+    if (work.D !== D) { if (work.D && D?.loaded) work.t.update({ beat: D.beat }); work.D = D; }
+  }
+  fitWork();
+}
+function fitWork() {
+  const sec = work?.el, tree = sec?.querySelector(':scope > .tree'), row = tree?.querySelector(':scope > .row');
+  if (!sec || layout.arranging()) return;
+  if (!row) return;
+  if (sec.hasAttribute('data-empty')) { layout.fit('what', 1); return; }
+  const rowH = parseFloat(getComputedStyle($('#grid')).gridAutoRows); if (!rowH) return;
+  const n = tree.querySelectorAll(':scope > .row.ppl').length || 1;
+  const need = tree.getBoundingClientRect().top - sec.getBoundingClientRect().top + n * row.getBoundingClientRect().height;
+  layout.fit('what', need <= rowH + 1 ? 1 : 2);
+}
 
 function render() {
   if (!D || document.body.classList.contains('leaving')) return;
@@ -779,6 +871,7 @@ for (const b of document.querySelectorAll('#range button')) b.onclick = () => {
   load();
 };
 addEventListener('puddle-day', () => { if (state.range === '1d') load(); });
+addEventListener('puddle-colour', () => { if (D) render(); });
 for (const b of document.querySelectorAll('#range button')) { b.addEventListener('pointerenter', () => prefetch(b.dataset.r)); b.addEventListener('pointerdown', () => prefetch(b.dataset.r)); }
 const learnBtn = $('#learn-btn');
 function applyLearn() { document.body.classList.toggle('learn', LEARN.on); learnBtn.setAttribute('aria-pressed', String(LEARN.on)); learnBtn.title = LEARN.on ? 'Learn mode on: hover anything for an explanation' : 'Learn mode: explain everything'; }
@@ -867,44 +960,60 @@ function liveRows(feed) {
     if (['user_prompt', 'api_request', 'tool_result'].includes(r.name) && !(n.everTs >= r.ts)) n.everTs = r.ts;
   }
   if (changed) { people = D.team.people.map((u) => ({ ...u, last_active: u.lastActive })); renderPeople(D); }
+  work?.provider.feed(feed);
   Fx.run(Fx.plan(feed));
   cards.live(feed);
 }
 let es = null, stale = false, live = false, opened = false;
-let lastLoad = 0, soonTimer = null;
-function soon() {
+let lastLoad = 0, soonTimer = null, soonBeat = null, owed = false, lostAt = 0, heardAt = 0, topId = 0, ids = false;
+const away = [], newcomers = new Set();
+function soon(beat = null) {
+  soonBeat = beat || soonBeat;
   if (soonTimer) return;
-  const wait = Math.max(0, lastLoad + 60_000 - Date.now());
-  soonTimer = setTimeout(() => { soonTimer = null; load(); cards.stale(); }, wait);
+  const wait = Math.max(0, lastLoad + CHANGE_GAP - Date.now());
+  soonTimer = setTimeout(() => { soonTimer = null; const b = soonBeat; soonBeat = null; if (document.hidden) { stale = true; owed = true; return; } load(b); cards.stale(); }, wait);
 }
-async function listen() {
-  stale = true;
-  if (!Sound.on) return;
-  const feed = await fetch(api('/api/events?limit=60&' + qs())).then((r) => r.json()).catch(() => null);
-  if (Array.isArray(feed)) Fx.hear(feed);
+const changeBeat = (t) => `${beatMs()}.c${t}`;
+function changed(feed, d) {
+  if (d.catchup) { if (d.more || d.from > (lostAt || heardAt)) soon(); lostAt = 0; return; }
+  if (!feed.length || !D) return;
+  const known = new Set((D?.team.people || []).map((p) => p.user_key));
+  for (const r of feed) if (r.user_key != null && !known.has(r.user_key) && !newcomers.has(r.user_key)) { newcomers.add(r.user_key); soon(changeBeat(r.id)); }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && stale) { stale = false; load(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !stale) return;
+  stale = false;
+  const rows = away.splice(0);
+  if (rows.length && D) liveRows(rows);
+  if (owed || !lastLoad || Date.now() - lastLoad >= beatMs()) { owed = false; load(); } else schedule();
+});
 function connect() {
   es?.close();
-  es = new EventSource(api('/api/stream'));
+  es = new EventSource(api('/api/stream' + (ids && topId ? `?since=${topId}` : '')));
   globalThis.PuddleBar?.stream(false);
-  es.onopen = () => { const back = opened && !live; live = true; opened = true; globalThis.PuddleBar?.stream(true); if (back) { load(); cards.stale(); } };
+  es.onopen = () => { const back = opened && !live; live = true; opened = true; globalThis.PuddleBar?.stream(true); if (back && !ids) { load(); cards.stale(); } };
   es.onerror = () => {
+    if (live) lostAt = Date.now();
     live = false; globalThis.PuddleBar?.stream(false);
     if (es.readyState !== EventSource.CLOSED || leaving) return;
     fetch(api('/api/macs?' + qs())).then((r) => { if (!gone(r.status)) setTimeout(connect, 5000 + Math.random() * 10_000); }, () => setTimeout(connect, 5000 + Math.random() * 10_000));
   };
   es.addEventListener('version', (ev) => globalThis.PuddleHeal?.saw(ev.data));
   es.addEventListener('update', (ev) => {
-    macs();
     let d = null; try { d = JSON.parse(ev.data); } catch {  }
     if (d?.version) globalThis.PuddleHeal?.saw(d.version);
+    if (ev.lastEventId) { ids = true; topId = Math.max(topId, Number(ev.lastEventId) || 0); }
+    if (!d?.catchup) heardAt = Date.now();
     const feed = Array.isArray(d?.feed) ? d.feed : null;
-    if (document.hidden) { stale = true; if (feed && Sound.on) Fx.hear(feed); else if (!feed) listen(); return; }
+    if (document.hidden) {
+      stale = true;
+      if (feed) { away.push(...feed); away.splice(0, Math.max(0, away.length - 2000)); if (Sound.on) Fx.hear(feed); changed(feed, d); } else owed = true;
+      return;
+    }
     globalThis.PuddlePerf?.live('arrived');
     if (feed?.length && D) liveRows(feed);
     globalThis.PuddlePerf?.live('drawn');
-    soon();
+    if (feed) changed(feed, d); else soon();
   });
 }
 function applyDemo() {
@@ -915,12 +1024,12 @@ function applyDemo() {
   if (h) { h.dataset.name ??= h.textContent; h.textContent = state.demo ? 'Demo team' : h.dataset.name; }
 }
 applyDemo();
-layout.ready.then(() => cards.watch());
+layout.ready.then(() => { cards.watch(); const s = document.querySelector('#grid > [data-card="what"]'); if (s && shownCard('what') && !new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).get('lab')) workCard(s); });
 connect();
 addEventListener('puddle:online', () => load());
-setInterval(() => { if (live) return; if (!document.hidden) load(); else if (Sound.on) listen(); }, 60_000);
+setInterval(() => { if (live) return; if (!document.hidden) load(); else { stale = true; owed = true; } }, 60_000);
 let shown = '';
 const nowSig = () => (D?.team?.people || []).map((p) => `${p.user_key}:${nowState(p).kind}:${(p.recent || []).some((r) => r.last && Date.now() - r.last < globalThis.TeamCards.ONLINE_MS)}`).join('|');
-setInterval(() => { if (!D || document.hidden) return; const sig = nowSig(); if (sig !== shown) { shown = sig; render(); } }, 30_000);
+setInterval(() => { if (!D || document.hidden) return; const sig = nowSig(); if (sig !== shown) { shown = sig; render(); } }, PRESENCE_LAG);
 let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(render, 120); });
 load();

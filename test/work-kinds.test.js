@@ -20,11 +20,12 @@ test('files become a known extension or other', () => {
   assert.equal(fileExt(null), null);
 });
 
-test('the labels stay on this Mac', () => {
-  const rows = [{ dedupe: 'tr:1', ts: 1, name: 'tool_result', session_id: 's', tool_name: 'Bash', success: 1, attrs_json: JSON.stringify({ cmd_kind: 'push', ext: 'js', recovered_from: 'session log' }) }];
+test('the labels are sent, and nothing else about the command or file', () => {
+  const rows = [{ dedupe: 'tr:1', ts: 1, name: 'tool_result', session_id: 's', tool_name: 'Bash', success: 1, attrs_json: JSON.stringify({ cmd_kind: 'push', ext: 'js', recovered_from: 'session log', tool_input: '{"command":"git push"}', file_path: '/Users/me/app/a.js' }) }];
   const rec = toOtlp(rows, 'Europe/Berlin', () => null).resourceLogs[0].scopeLogs[0].logRecords[0];
   const keys = rec.attributes.map((x) => x.key);
-  assert.ok(!keys.includes('cmd_kind') && !keys.includes('ext'), keys.join(','));
+  assert.ok(keys.includes('cmd_kind') && keys.includes('ext'), keys.join(','));
+  assert.ok(!keys.includes('tool_input') && !keys.includes('file_path') && !JSON.stringify(rec).includes('git push') && !JSON.stringify(rec).includes('a.js'), keys.join(','));
 });
 
 test('Codex auto-review sessions are marked as background', () => {

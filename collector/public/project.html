@@ -5,21 +5,19 @@
 <meta name="color-scheme" content="light dark">
 <script>try { const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).get("theme"), t = /^(auto|light|dark)$/.test(q || "") ? q : localStorage.getItem("cu-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
 <style>html{background:#f7f2e9}@media (prefers-color-scheme:dark){html:not([data-theme=light]){background:#17151a}}html[data-theme=dark]{background:#17151a}</style>
-<title>Project · Puddle</title>
-<link rel="preload" href="/vendor/outfit-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/tokens.css"><script src="/squircle.js"></script><script src="/fmt.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/board.css"><link rel="stylesheet" href="/cards.css"><link rel="stylesheet" href="/you.css">
+<title>Work · Puddle</title>
+<link rel="preload" href="/vendor/outfit-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/tokens.css"><script src="/squircle.js"></script><script src="/fmt.js"></script><script src="/colour.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/board.css"><link rel="stylesheet" href="/cards.css"><link rel="stylesheet" href="/you.css"><link rel="stylesheet" href="/worktree.css">
 </head>
 <body>
 <header class="bar" data-page="page"></header><script src="/bar.js"></script>
-<main class="prj" id="prj" aria-busy="true">
-  <section class="card sk" style="height:84px"></section>
-  <section class="kpis headline"><div class="kpi sk"></div><div class="kpi sk"></div><div class="kpi sk"></div><div class="kpi sk"></div></section>
-  <section class="card sk" style="height:300px"></section>
-  <section class="card sk" style="height:240px"></section>
+<main class="prj wt-page" id="work" aria-busy="true">
+  <section class="card sk" style="height:18rem"></section>
+  <section class="card sk" style="height:24rem"></section>
 </main>
 <script src="/perf.js"></script><script src="/selfheal.js"></script><script src="/theme.js"></script><script src="/when.js"></script>
 <script src="/learn.js"></script>
 <script src="/nav.js"></script>
-<script src="/projects.js"></script>
-<script type="module" src="/project.js"></script>
+<script src="/agents.js"></script><script src="/worktree.js"></script><script src="/worksite.js"></script>
+<script type="module" src="/work.js"></script>
 </body>
 </html>

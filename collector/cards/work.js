@@ -3,6 +3,24 @@ import { isRun } from '../agents.js';
 const RUNS_PROJECT = 'Scripted runs';
 const ID_LIKE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
 
+async function clockShare(S, t, w, from, to) {
+  const owner = new Map();
+  for (const r of await S.all(`SELECT DISTINCT c.user_key, c.session_id FROM ${t} c WHERE ${w.sql}`, w.params)) if (r.session_id != null) owner.set(r.session_id, r.user_key);
+  const ids = [...owner.keys()], users = [...new Set(owner.values())].filter((u) => u != null), sum = new Map(), each = [], clock = new Map(), timed = new Set();
+  for (let i = 0; i < ids.length; i += 500) {
+    const part = ids.slice(i, i + 500);
+    for (const r of await S.all(`SELECT session_id, q, agent FROM work_q WHERE session_id IN (${part.map(() => '?').join(', ')}) AND q >= ? AND q < ? AND agent > 0`, [...part, from, to])) {
+      const k = `${owner.get(r.session_id)}|${Number(r.q)}`;
+      sum.set(k, (sum.get(k) || 0) + Number(r.agent)); each.push([r.session_id, Number(r.q), k]);
+    }
+  }
+  for (let i = 0; i < users.length; i += 500) {
+    const part = users.slice(i, i + 500);
+    for (const r of await S.all(`SELECT user_key, q, agent FROM work_qu WHERE user_key IN (${part.map(() => '?').join(', ')}) AND q >= ? AND q < ?`, [...part, from, to])) { clock.set(`${r.user_key}|${Number(r.q)}`, Number(r.agent) || 0); timed.add(r.user_key); }
+  }
+  return new Map(each.filter(([sid]) => timed.has(owner.get(sid))).map(([sid, at, k]) => [`${sid}|${at}`, sum.get(k) ? (clock.get(k) || 0) / sum.get(k) : 0]));
+}
+
 export default {
   name: 'work',
   reader: true,
@@ -18,12 +36,13 @@ export default {
         LEFT JOIN sessions s ON s.session_id = c.session_id WHERE ${w.sql}`, w.params);
     } catch { return { projectTime: [], recent: [], people: [] }; }
     rows = rows.flatMap(({ entrypoint, ...r }) => (isRun(entrypoint) ? [{ ...r, repo: null, folder: RUNS_PROJECT }] : !r.repo && ID_LIKE.test(String(r.folder || '')) ? [] : [r]));
-    const sids = [...new Set(rows.map((r) => r.session_id))], off = Math.round(tz) * 60_000;
+    const sids = [...new Set(rows.map((r) => r.session_id))], off = Math.round(tz) * 60_000, q0 = Math.floor(q.from / 900_000) * 900_000;
+    const share = await clockShare(S, t, w, q0, q.to).catch(() => new Map());
     const min = new Map(), today = new Map(), last = new Map(), days = new Map();
     for (let i = 0; i < sids.length; i += 500) {
       const part = sids.slice(i, i + 500);
-      for (const r of await S.all(`SELECT session_id, q, agent, last FROM work_q WHERE session_id IN (${part.map(() => '?').join(', ')}) AND q >= ? AND q < ?`, [...part, Math.floor(q.from / 900_000) * 900_000, q.to])) {
-        const sid = r.session_id, a = Number(r.agent) || 0, t = Number(r.q);
+      for (const r of await S.all(`SELECT session_id, q, agent, last FROM work_q WHERE session_id IN (${part.map(() => '?').join(', ')}) AND q >= ? AND q < ?`, [...part, q0, q.to])) {
+        const sid = r.session_id, t = Number(r.q), a = (Number(r.agent) || 0) * (share.get(`${sid}|${t}`) ?? 1);
         min.set(sid, (min.get(sid) || 0) + a);
         if (t >= dayStart) today.set(sid, (today.get(sid) || 0) + a);
         if (r.last != null && a > 0) last.set(sid, Math.max(last.get(sid) || 0, Number(r.last)));

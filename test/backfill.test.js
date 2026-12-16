@@ -75,15 +75,22 @@ test('recovery fills gaps, never double counts, and telemetry replaces recovered
   store.close();
 });
 
-test('a subagent\'s requests in the session logs are marked with its kind and id, like live telemetry', async () => {
+test('a subagent\'s requests in the session logs are marked with its kind, id and title, never its prompt', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cu-bf-sub-'));
   const sub = path.join(dir, 'projects', 'proj', 's1', 'subagents');
   fs.mkdirSync(sub, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'projects', 'proj', 's1.jsonl'), transcript);
-  const line = (rid, id, at) => JSON.stringify({ type: 'assistant', sessionId: 's1', promptId: 'p1', isSidechain: true, agentId: id, requestId: rid, timestamp: T(at), message: { model: 'claude-opus-5-5', content: [], usage: { input_tokens: 1, output_tokens: 1 } } });
-  for (const [id, type] of [['a1', 'Explore'], ['a2', 'Explore']]) {
-    fs.writeFileSync(path.join(sub, `agent-${id}.jsonl`), [line(`r_${id}_1`, id, '2026-01-01T10:00:05Z'), line(`r_${id}_2`, id, '2026-01-01T10:03:05Z')].join('\n'));
-    fs.writeFileSync(path.join(sub, `agent-${id}.meta.json`), JSON.stringify({ agentType: type, description: 'never kept' }));
+  const secret = 'SECRET-PROMPT-TEXT read the whole repo';
+  const start = (tu, id, description, at) => [
+    { type: 'assistant', sessionId: 's1', promptId: 'p1', requestId: `req_${tu}`, timestamp: T(at), message: { model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: tu, name: 'Agent', input: { description, prompt: secret, subagent_type: 'Explore' } }], usage: { input_tokens: 1, output_tokens: 1 } } },
+    { type: 'user', sessionId: 's1', promptId: 'p1', timestamp: T(at), toolUseResult: { agentId: id, status: 'completed', content: [{ type: 'text', text: secret }] }, message: { content: [{ type: 'tool_result', tool_use_id: tu, content: secret }] } }].map((r) => JSON.stringify(r)).join('\n');
+  const long = 'Build Work day-tree mock '.repeat(5), titles = { a1: long, a2: '  Explore\n  the   code  ', a3: 'Title from the parent log' };
+  fs.writeFileSync(path.join(dir, 'projects', 'proj', 's1.jsonl'), [transcript, start('tu_a1', 'a1', titles.a1, '2026-01-01T10:00:04Z'), start('tu_a2', 'a2', titles.a2, '2026-01-01T10:00:04Z'), start('tu_a3', 'a3', titles.a3, '2026-01-01T10:00:04Z')].join('\n'));
+  fs.utimesSync(path.join(dir, 'projects', 'proj', 's1.jsonl'), new Date('2026-01-01'), new Date('2026-01-01'));
+  const line = (rid, id, at) => JSON.stringify({ type: 'assistant', sessionId: 's1', promptId: 'p1', isSidechain: true, agentId: id, requestId: rid, timestamp: T(at), message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: secret }], usage: { input_tokens: 1, output_tokens: 1 } } });
+  for (const [id, type] of [['a1', 'Explore'], ['a2', 'Explore'], ['a3', null]]) {
+    fs.writeFileSync(path.join(sub, `agent-${id}.jsonl`), [JSON.stringify({ type: 'user', sessionId: 's1', isSidechain: true, agentId: id, timestamp: T('2026-01-01T10:00:04Z'), message: { role: 'user', content: secret } }),
+      line(`r_${id}_1`, id, '2026-01-01T10:00:05Z'), line(`r_${id}_2`, id, '2026-01-01T10:03:05Z')].join('\n'));
+    if (type) fs.writeFileSync(path.join(sub, `agent-${id}.meta.json`), JSON.stringify({ agentType: type, description: titles[id], toolUseId: `tu_${id}` }));
   }
   fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ on: true, since: '2025-12-31T00:00:00Z' }));
   process.env.CLAUDE_CONFIG_DIR = dir;
@@ -91,12 +98,33 @@ test('a subagent\'s requests in the session logs are marked with its kind and id
   process.env.ANTIGRAVITY_HOME = path.join(dir, 'antigravity');
   const { makeBackfill } = await import('../collector/backfill.js?sub=' + Date.now());
   const store = openDb(path.join(dir, 'u.db'));
-  makeBackfill(store.db, { home: dir, notify() {}, log() {} }).run();
-  const subs = store.db.prepare(`SELECT json_extract(attrs_json, '$."agent.id"') id, json_extract(attrs_json, '$."agent.name"') name, attrs_json a FROM events WHERE name = 'api_request' AND json_extract(attrs_json, '$."agent.id"') IS NOT NULL ORDER BY 1`).all();
-  assert.deepEqual(subs.map((r) => [r.id, r.name]), [['a1', 'Explore'], ['a1', 'Explore'], ['a2', 'Explore'], ['a2', 'Explore']]);
-  assert.ok(subs.every((r) => !r.a.includes('never kept')));
-  assert.equal(store.db.prepare(`SELECT COUNT(*) n FROM events WHERE name = 'api_request' AND json_extract(attrs_json, '$."agent.id"') IS NULL`).get().n, 1, 'the main agent stays unmarked');
+  const bf = makeBackfill(store.db, { home: dir, notify() {}, log() {} });
+  bf.run();
+  const subs = () => store.db.prepare(`SELECT json_extract(attrs_json, '$."agent.id"') id, json_extract(attrs_json, '$."agent.name"') name, json_extract(attrs_json, '$."agent.title"') title FROM events WHERE name = 'api_request' AND json_extract(attrs_json, '$."agent.id"') IS NOT NULL ORDER BY 1`).all().map((r) => [r.id, r.name, r.title]);
+  const cut = long.slice(0, 80).trim();
+  const want = [['a1', 'Explore', cut], ['a1', 'Explore', cut], ['a2', 'Explore', 'Explore the code'], ['a2', 'Explore', 'Explore the code'], ['a3', 'subagent', titles.a3], ['a3', 'subagent', titles.a3]];
+  assert.deepEqual(subs(), want, 'each subagent row carries its title, trimmed and at most 80 characters, from its own files or else the parent log');
+  assert.ok(cut.length <= 80);
+  assert.equal(store.db.prepare(`SELECT COUNT(*) n FROM events WHERE json_extract(attrs_json, '$."agent.title"') IS NOT NULL AND json_extract(attrs_json, '$."agent.id"') IS NULL`).get().n, 0, 'the main agent has no title');
+  assert.equal(store.db.prepare(`SELECT COUNT(*) n FROM events WHERE name = 'api_request' AND json_extract(attrs_json, '$."agent.id"') IS NULL`).get().n, 4, 'the main agent stays unmarked');
+  const everything = () => store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().flatMap(({ name }) => store.db.prepare(`SELECT * FROM "${name}"`).all()).map((r) => JSON.stringify(r)).join('\n');
+  assert.ok(!everything().includes('SECRET-PROMPT-TEXT'), 'the subagent prompt is nowhere in the database');
+
+  store.db.exec(`UPDATE events SET attrs_json = json_remove(attrs_json, '$."agent.title"'); DELETE FROM mirror_again; UPDATE meta SET value = '11' WHERE key = 'backfill_version'`);
+  fs.writeFileSync(path.join(dir, 'mirror.json'), JSON.stringify({ last: 1e9, redo: 0 }));
+  bf.run();
+  assert.deepEqual(subs(), want, 'rows stored before titles gain them once');
+  assert.deepEqual(store.db.prepare('SELECT dedupe FROM mirror_again ORDER BY dedupe').all().map((r) => r.dedupe), ['api:r_a1_1', 'api:r_a1_2', 'api:r_a2_1', 'api:r_a2_2', 'api:r_a3_1', 'api:r_a3_2'], 'and are sent again');
+  store.db.exec('DELETE FROM mirror_again');
+  bf.run({ full: true });
+  assert.equal(store.db.prepare('SELECT COUNT(*) n FROM mirror_again').get().n, 0, 'reading again queues nothing');
+  const fresh = await import('../collector/backfill.js?sub2=' + Date.now());
+  store.db.exec("UPDATE meta SET value = '11' WHERE key = 'backfill_version'");
+  fresh.makeBackfill(store.db, { home: dir, notify() {}, log() {} }).run();
+  assert.deepEqual(subs(), want, 'after a restart a title from the parent log stays');
+  assert.equal(store.db.prepare('SELECT COUNT(*) n FROM mirror_again').get().n, 0, 'and nothing is sent again');
   store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('Codex logs: a repeated token report is no call, a tool step keeps its call id, and rows stored by an older reader heal on their own', async () => {

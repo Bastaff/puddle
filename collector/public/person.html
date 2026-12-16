@@ -6,7 +6,7 @@
 <script>try { const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).get("theme"), t = /^(auto|light|dark)$/.test(q || "") ? q : localStorage.getItem("cu-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
 <style>html{background:#f7f2e9}@media (prefers-color-scheme:dark){html:not([data-theme=light]){background:#17151a}}html[data-theme=dark]{background:#17151a}</style>
 <title>Puddle</title>
-<link rel="preload" href="/vendor/outfit-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/tokens.css"><script src="/squircle.js"></script><script src="/fmt.js"></script><script src="/look.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/board.css"><link rel="stylesheet" href="/cards.css"><link rel="stylesheet" href="/you.css">
+<link rel="preload" href="/vendor/outfit-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/tokens.css"><script src="/squircle.js"></script><script src="/fmt.js"></script><script src="/colour.js"></script><script src="/look.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/board.css"><link rel="stylesheet" href="/cards.css"><link rel="stylesheet" href="/you.css"><link rel="stylesheet" href="/worktree.css">
 </head>
 <body>
 <header class="bar" data-page="person"></header><script src="/bar.js"></script>
@@ -17,12 +17,12 @@
 <script src="/perf.js"></script><script src="/selfheal.js"></script><script src="/theme.js"></script><script src="/when.js"></script>
 <script src="/learn.js"></script>
 <script src="/nav.js"></script>
-<script src="/projects.js"></script><script src="/agents.js"></script><script src="/motion.js"></script><script src="/layout.js"></script><script src="/cardload.js"></script>
+<script src="/projects.js"></script><script src="/agents.js"></script><script src="/motion.js"></script><script src="/layout.js"></script><script src="/cardload.js"></script><script src="/worktree.js"></script><script src="/worksite.js"></script>
 <script type="module">
 import { mountPerson } from '/person.js';
 const q = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search), team = q.get('team'), user = q.get('user'), demo = q.get('demo');
 const extra = [team && `team=${encodeURIComponent(team)}`, user && `user=${encodeURIComponent(user)}`, demo && 'demo=1', demo && q.get('crew') && `crew=${encodeURIComponent(q.get('crew'))}`].filter(Boolean).join('&');
-const scope = demo ? 'demo=1&' : team ? `team=${encodeURIComponent(team)}&` : '';
+const from = () => (user ? document.body.dataset.who || 'their page' : 'Me');
 document.title = user ? 'Puddle' : 'Me · Puddle';
 mountPerson(document.getElementById('pv'), {
   api: ({ from, to, tz }) => `/api/person?from=${from}&to=${to}&tz=${tz}${extra ? '&' + extra : ''}`,
@@ -30,9 +30,9 @@ mountPerson(document.getElementById('pv'), {
   card: (name, { from, to, tz }) => `/api/card/${name}?from=${from}&to=${to}&tz=${tz}${extra ? '&' + extra : ''}`,
   stream: `/api/stream${team ? `?team=${encodeURIComponent(team)}` : demo ? `?demo=1${q.get('crew') ? `&crew=${encodeURIComponent(q.get('crew'))}` : ''}` : ''}`,
   you: !user,
+  work: globalThis.PuddleWorkSite,
   links: {
-    project: (c, range) => `/project?${scope}p=${encodeURIComponent(c.project)}&range=${range}&c=${encodeURIComponent(c.session_id)}&${globalThis.PuddleBar?.from(user ? document.body.dataset.who || 'their page' : 'Me') || ''}`,
-    work: (range) => `/work?${scope}range=${range}${user ? `&person=${encodeURIComponent(user)}` : ''}&${globalThis.PuddleBar?.from(user ? document.body.dataset.who || 'their page' : 'Me') || ''}`,
+    work: (range) => PuddleWorkSite.href({ person: user ?? undefined, range, from: from() }),
   },
 });
 </script>

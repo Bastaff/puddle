@@ -1,6 +1,7 @@
 import { mountPerson } from '/person.js';
-import { SHARE_PARTS } from '/share-parts.js';
+import { SHARE_PARTS, WORK_PARTS } from '/share-parts.js';
 import '/fmt.js';
+import '/workpub.js';
 
 const $ = (s) => document.querySelector(s);
 function sure(btn, text) {
@@ -22,6 +23,10 @@ mountPerson($('#pv'), {
   card: (name, { from, to, tz }) => `/api/card/${name}?from=${from}&to=${to}&tz=${tz}`,
   stream: '/api/stream',
   you: true,
+  work: globalThis.PuddleWorkSite,
+  links: {
+    work: (range) => PuddleWorkSite.href({ range, from: 'Me' }),
+  },
 });
 
 const clock = (min) => `${Math.floor(min / 60)}:${String(Math.round(min % 60)).padStart(2, '0')}`;
@@ -34,6 +39,7 @@ const MINI = {
   tokens: [[4, 52, 'var(--s1)'], [58, 22, 'var(--s4)'], [82, 14, 'var(--s3)']].map(([x, w, c]) => R(x, 14, w - 2, 16, c, 4)).join(''),
   code: '<path d="M4 36 C20 34 28 26 40 24 S70 12 96 8" fill="none" style="stroke:var(--s3)" stroke-width="3" stroke-linecap="round"/>',
   models: [[72, 'var(--s1)'], [44, 'var(--s4)'], [20, 'var(--s7)']].map(([w, c], i) => R(4, 6 + i * 12, w, 8, c, 3)).join(''),
+  what: R(4, 6, 92, 8, 'var(--s2)', 3) + R(14, 18, 60, 8, 'var(--s2)', 3, 0.7) + R(24, 30, 40, 8, 'var(--s2)', 3, 0.45),
   plugins: [[18, 'var(--s1)'], [40, 'var(--s4)'], [62, 'var(--s3)'], [84, 'var(--s7)']].map(([x, c]) => `<circle cx="${x}" cy="22" r="8" style="fill:${c}"/>`).join(''),
 };
 for (const k in MINI) MINI[k] = `<svg viewBox="0 0 100 44" preserveAspectRatio="xMidYMid meet">${MINI[k]}</svg>`;
@@ -58,7 +64,10 @@ async function shareLive() {
   const picker = () => (show ? `<div class="sh-pick"><h3>What’s on your page</h3><div class="sh-parts">${SHARE_PARTS.map((x) =>
       `<div class="sh-part" role="button" tabindex="0" data-part="${x.id}" aria-pressed="${Boolean(show[x.id])}" aria-label="${esc(`${x.title}: ${x.line}`)}">
         <span class="sh-mini" aria-hidden="true">${MINI[x.id] || ''}</span>
-        <span class="sh-row"><i class="sh-tick" aria-hidden="true"></i><span class="sh-name">${esc(x.title)}</span></span></div>`).join('')}</div></div>` : '');
+        <span class="sh-row"><i class="sh-tick" aria-hidden="true"></i><span class="sh-name">${esc(x.title)}</span></span></div>`).join('')}</div>${show.what ? workPick() : ''}</div>` : '');
+  const workPick = () => `<div class="sh-work"><div class="sh-ex card cr"></div>${WORK_PARTS.map((x) =>
+      `<label class="sh-switch"><span><b>${esc(x.title)}</b></span><input type="checkbox" class="toggle" data-work="${x.id}"${show[x.id] ? ' checked' : ''}></label>`).join('')}</div>`;
+  const example = () => { const el = d.querySelector('.sh-ex'); if (el && show) globalThis.PuddleWorkPub?.example(el, show); };
   const LINKS = [['github', 'GitHub', 'username'], ['x', 'X', 'username'], ['site', 'Website', 'yoursite.com']];
   const nameField = (r) => {
     const host = String(r.url || '').replace(/^https?:\/\//, '').replace(/\/@[^/]*$/, '');
@@ -80,6 +89,7 @@ async function shareLive() {
            <div class="sh-more"><a href="${esc(r.url)}" target="_blank" rel="noopener">Open</a><button data-a="off" class="sh-off">Turn off</button></div>`
         : `<button class="sh-go" data-a="on">Start sharing</button><p class="sh-small">You can turn it off any time; the link stops working at once.</p>`));
     d.querySelector('[data-close]').onclick = () => d.close();
+    example();
   };
   document.body.append(d); d.showModal(); d.addEventListener('close', () => d.remove());
   const call = async (action, body = {}) => { const r = await fetch('/api/share', action ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle': '1' }, body: JSON.stringify({ action, ...body }) } : {}); const j = await r.json().catch(() => ({}));
@@ -90,6 +100,12 @@ async function shareLive() {
     show = { ...show, [part.dataset.part]: !show[part.dataset.part] };
     part.setAttribute('aria-pressed', String(show[part.dataset.part]));
     d.querySelector('.sh-preview').outerHTML = preview(url);
+    await call('show', { show });
+  });
+  d.addEventListener('change', async (e) => {
+    const w = e.target.closest('[data-work]'); if (!w || !show) return;
+    show = { ...show, [w.dataset.work]: w.checked };
+    example();
     await call('show', { show });
   });
   d.addEventListener('click', async (e) => {

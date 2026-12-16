@@ -18,7 +18,7 @@ export const TOOL_CATEGORY = `CASE
   ELSE 'other' END`;
 export const CATEGORIES = ['read', 'edit', 'run', 'web', 'agent', 'mcp', 'other'];
 
-export const PQ_VERSION = 4;
+export const PQ_VERSION = 5;
 const PQ_SUMS = {
   prompts: `CASE WHEN r.name = 'user_prompt' THEN r.n ELSE 0 END`,
   requests: `CASE WHEN r.name = 'api_request' THEN r.n ELSE 0 END`,
@@ -37,12 +37,13 @@ const PQ_SUMS = {
   plen_sum: `CASE WHEN r.name = 'user_prompt' THEN r.plen_sum END`,
   plen_n: `CASE WHEN r.name = 'user_prompt' THEN r.plen_n END`,
   asks: `CASE WHEN r.name = 'tool_decision' AND r.by_user = 1 THEN r.n ELSE 0 END`,
-  rejects: `CASE WHEN r.name = 'tool_decision' AND r.decision LIKE '%reject%' THEN r.n ELSE 0 END`,
+  rejects: `CASE WHEN r.name = 'tool_decision' AND r.by_user = 1 AND r.decision LIKE '%reject%' THEN r.n ELSE 0 END`,
+  blocked: `CASE WHEN r.name = 'tool_decision' AND r.by_user = 0 AND r.decision LIKE '%reject%' THEN r.n ELSE 0 END`,
   decisions: `CASE WHEN r.name = 'tool_decision' THEN r.n ELSE 0 END`,
   skills: `CASE WHEN r.name = 'skill_activated' THEN r.n ELSE 0 END`,
   subagents: `CASE WHEN r.name = 'subagent_completed' THEN r.n ELSE 0 END`,
   mentions: `CASE WHEN r.name = 'at_mention' THEN r.n ELSE 0 END`,
-  mcp: `CASE WHEN r.name = 'api_request' AND r.label IS NOT NULL THEN r.n ELSE 0 END`,
+  mcp: `CASE WHEN r.name = 'tool_result' AND substr(r.tool_name, 1, 5) = 'mcp__' THEN r.n ELSE 0 END`,
   compactions: `CASE WHEN r.name = 'compaction' THEN r.n ELSE 0 END`,
   last_active: `CASE WHEN r.name IN ('user_prompt', 'api_request', 'tool_result') THEN r.max_ts END`,
 };
@@ -51,8 +52,13 @@ const PQ_LANE = ['prompts', 'tools', 'tool_fails', 'api_errors', ...CATEGORIES.m
 const PQ_TOTALS = ['prompts', 'requests', 'main_requests', 'tok', 'cost', 'cache_read', 'input_all', 'tools', 'tool_fails', 'api_errors', 'plen_sum', 'plen_n',
   'asks', 'rejects', 'decisions', 'skills', 'subagents', 'c_web', 'c_edit', 'mentions', 'mcp', 'compactions', 'last_active'];
 export const PQ_COLS = Object.keys(PQ_SUMS);
-const pqInsert = (cond) => `INSERT INTO person_quarter (user_key, bucket, ${PQ_COLS.join(', ')})
-  SELECT r.user_key, r.bucket, ${PQ_COLS.map((c) => `${PQ_MAX.has(c) ? 'MAX' : 'SUM'}(${PQ_SUMS[c]})`).join(', ')} FROM event_rollup r
+export const PQ_LATE = ['blocked'];
+export const PQ_KEY = `pq${PQ_VERSION}`;
+const PQ_AT = `${PQ_KEY}_at`;
+export const pqHas = { late: true };
+const pqCols = () => (pqHas.late ? PQ_COLS : PQ_COLS.filter((c) => !PQ_LATE.includes(c)));
+const pqInsert = (cond) => `INSERT INTO person_quarter (user_key, bucket, ${pqCols().join(', ')})
+  SELECT r.user_key, r.bucket, ${pqCols().map((c) => `${PQ_MAX.has(c) ? 'MAX' : 'SUM'}(${PQ_SUMS[c]})`).join(', ')} FROM event_rollup r
   WHERE r.user_key IS NOT NULL AND ${cond} AND NOT EXISTS (SELECT 1 FROM excluded_sessions xs WHERE xs.session_id = r.session_id) GROUP BY r.user_key, r.bucket`;
 const OF_SESSION = `IN (SELECT DISTINCT user_key FROM event_rollup WHERE session_id = ? AND bucket = ?)`;
 export async function pqSession(T, sessionId, bucket) {
@@ -71,19 +77,43 @@ export async function pqUser(T, user, from, to) {
 }
 export const pqMark = async (S) => { const ex = await S.one(`SELECT COUNT(*) n, MAX(added) a FROM excluded_sessions`, []); return `${PQ_VERSION}|${ex?.n || 0}|${ex?.a || 0}`; };
 export async function pqReady(S) {
-  try { const [v, m] = await Promise.all([S.one(`SELECT v FROM rollup_state WHERE k = 'pq'`, []), pqMark(S)]); return v?.v === m; } catch { return false; }
+  if (!pqHas.late) return false;
+  try { const [v, m] = await Promise.all([S.one(`SELECT v FROM rollup_state WHERE k = ?`, [PQ_KEY]), pqMark(S)]); return v?.v === m; } catch { return false; }
 }
-export async function pqBuild(T) {
-  await T.run(`LOCK TABLE person_quarter IN EXCLUSIVE MODE`, []);
-  await T.run(`LOCK TABLE prompt_facts IN EXCLUSIVE MODE`, []);
-  await T.run(`LOCK TABLE metric_quarter IN EXCLUSIVE MODE`, []);
-  await T.run(`DELETE FROM person_quarter`, []);
-  await T.run(pqInsert('1 = 1'), []);
-  await T.run(`DELETE FROM metric_quarter`, []);
-  await T.run(mqInsert('1 = 1'), []);
-  await T.run(`DELETE FROM prompt_facts`, []);
-  await T.run(pfInsert('1 = 1'), []);
-  await T.run(`INSERT INTO rollup_state (k, v) VALUES ('pq', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, [await pqMark(T)]);
+const WEEK = 7 * DAY;
+const weekly = async (a, b, fn) => { if (a == null || b == null) return; for (let w = Math.floor(Number(a) / WEEK) * WEEK; w <= Number(b); w += WEEK) await fn(w, w + WEEK); };
+const setState = (S, k, v) => S.run(`INSERT INTO rollup_state (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, [k, v]);
+export async function pqBuild(S, { inTx, lockFor, wait = async () => {} }) {
+  const mark = await pqMark(S);
+  const at =await S.one(`SELECT v FROM rollup_state WHERE k = ?`, [PQ_AT]);
+  const [m0, after] = (() => { try { return JSON.parse(at?.v || 'null') || []; } catch { return []; } })();
+  const users = (await S.all(`SELECT DISTINCT user_key u FROM (SELECT user_key FROM event_rollup UNION SELECT user_key FROM person_quarter UNION SELECT user_key FROM metric_points
+      UNION SELECT user_key FROM metric_quarter UNION SELECT user_key FROM prompt_rollup UNION SELECT user_key FROM prompt_facts) x WHERE user_key IS NOT NULL`, []))
+    .map((r) => String(r.u)).sort().filter((u) => m0 !== mark || u > after);
+  const one = (u, fn) => inTx(async (T) => { await lockFor(T, [u]); await fn(T); });
+  for (const u of users) {
+    const p = await S.one(`SELECT MIN(b) a, MAX(b) b FROM (SELECT bucket b FROM event_rollup WHERE user_key = ? UNION ALL SELECT bucket FROM person_quarter WHERE user_key = ?) x`, [u, u]);
+    await weekly(p?.a, p?.b, async (from, to) => { await wait(); await one(u, (T) => pqUser(T, u, from, to)); });
+    const m = await S.one(`SELECT MIN(b) a, MAX(b) b FROM (SELECT ts b FROM metric_points WHERE user_key = ? UNION ALL SELECT bucket FROM metric_quarter WHERE user_key = ?) x`, [u, u]);
+    await weekly(m?.a, m?.b, async (from, to) => {
+      await wait();
+      await one(u, async (T) => { await T.run(`DELETE FROM metric_quarter WHERE user_key = ? AND bucket >= ? AND bucket < ?`, [u, from, to]); await T.run(mqInsert(`m.user_key = ? AND m.ts >= ? AND m.ts < ?`), [u, from, to]); });
+    });
+    await wait();
+    await one(u, async (T) => { await T.run(`DELETE FROM prompt_facts WHERE user_key = ?`, [u]); await T.run(pfInsert(`r.user_key = ?`), [u]); });
+    await setState(S, PQ_AT, JSON.stringify([mark, u]));
+  }
+  await wait();
+  await one(null, async (T) => { await T.run(`DELETE FROM prompt_facts WHERE user_key IS NULL`, []); await T.run(pfInsert(`r.user_key IS NULL`), []); });
+  await setState(S, PQ_KEY, mark);
+  await S.run(`DELETE FROM rollup_state WHERE k = ?`, [PQ_AT]);
+  return users.length;
+}
+export async function pqRepair(S, { inTx, lockFor, wait = async () => {} }) {
+  if (!pqHas.late) return 0;
+  const todo = await S.all(`SELECT DISTINCT user_key u, bucket - (bucket % ${WEEK}) w FROM person_quarter WHERE blocked IS NULL ORDER BY 1, 2`, []);
+  for (const t of todo) { await wait(); await inTx(async (T) => { await lockFor(T, [t.u]); await pqUser(T, t.u, Number(t.w), Number(t.w) + WEEK); }); }
+  return todo.length;
 }
 
 const Q = 900_000;
@@ -128,7 +158,7 @@ CREATE INDEX IF NOT EXISTS prompt_facts_twice ON prompt_facts(user_key, up_max) 
 DROP INDEX IF EXISTS prompt_facts_user_t;
 CREATE INDEX IF NOT EXISTS prompt_facts_user_time ON prompt_facts(user_key, t)${dialect === 'pg' ? ' INCLUDE (ups, up_max, ans_max, prompt_id)' : ''};
 CREATE TABLE IF NOT EXISTS person_quarter (user_key TEXT NOT NULL, bucket ${BIG} NOT NULL, ${pqCols});${dialect === 'pg' ? `
-${PQ_COLS.map((c) => `ALTER TABLE person_quarter ADD COLUMN IF NOT EXISTS ${c} ${c === 'cost' ? REAL : BIG};`).join('\n')}
+${PQ_COLS.filter((c) => !PQ_LATE.includes(c)).map((c) => `ALTER TABLE person_quarter ADD COLUMN IF NOT EXISTS ${c} ${c === 'cost' ? REAL : BIG};`).join('\n')}
 DROP INDEX IF EXISTS person_quarter_key;
 CREATE UNIQUE INDEX IF NOT EXISTS person_quarter_lane ON person_quarter(user_key, bucket) INCLUDE (${PQ_LANE.join(', ')});
 CREATE INDEX IF NOT EXISTS person_quarter_totals ON person_quarter(user_key, bucket) INCLUDE (${PQ_TOTALS.join(', ')});` : `
@@ -212,10 +242,14 @@ export function makeDayFiller(S, { inTx, lockFor, log = () => {} }) {
         n++;
       }
       if (n) log(`day table: ${n} person-days built`);
-      if (!(await pqReady(S))) {
-        const t = Date.now(); await inTx(async (T) => pqBuild(T));
+      const wait = async () => { for (let i = 0; i < 60 && busy?.(); i++) await new Promise((r) => setTimeout(r, 500)); };
+      if (pqHas.late && !(await pqReady(S))) {
+        const t = Date.now(), people = await pqBuild(S, { inTx, lockFor, wait });
         for (const t of ['person_quarter', 'prompt_facts', 'metric_quarter']) await S.exec(`VACUUM ANALYZE ${t}`).catch(() => {});
-        log(`person_quarter built in ${Date.now() - t} ms`);
+        log(`person_quarter built in ${Date.now() - t} ms (${people} people)`);
+      } else if (pqHas.late) {
+        const weeks = await pqRepair(S, { inTx, lockFor, wait });
+        if (weeks) log(`person_quarter: ${weeks} person-weeks from an older version redone`);
       }
       if (n) await S.exec(`VACUUM ANALYZE event_day`).catch(() => {});
     } catch (e) { log(`day table: ${e.message}`); } finally { running = false; }

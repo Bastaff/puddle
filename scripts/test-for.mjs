@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,6 +31,11 @@ const imports = (file) => {
   }
   return out;
 };
+const USES = (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'test/uses.json'), 'utf8')); } catch { return null; } })();
+const OLD = 14 * 864e5;
+const fresh = (t) => { const e = USES?.tests[path.basename(t)]; try { return Boolean(e) && Date.now() - Date.parse(e.at) < OLD && e.hash === createHash('sha1').update(fs.readFileSync(path.join(ROOT, t))).digest('hex').slice(0, 12); } catch { return false; } };
+const stale = tests.filter((t) => !fresh(t));
+const uses = (t, f) => (fresh(t) ? USES.tests[path.basename(t)].uses.includes(USES.files.indexOf(f)) : imports(t).has(f));
 const reads = (test, file) => { try { return fs.readFileSync(path.join(ROOT, test), 'utf8').includes(path.basename(file)); } catch { return false; } };
 
 const run = new Map(), notes = [];
@@ -43,12 +49,13 @@ for (const f of changed) {
   if (f.startsWith('companion-app/')) { notes.push(`${f}: the Mac app. No JS tests; check it builds (cargo check) and look at it in Puddle Dev (npm run dev:app)`); continue; }
   if (/^(collector|companion)\/public\//.test(f)) {
     for (const t of LOOK) add(t, `${f} is part of a page`);
-    for (const t of tests) if (reads(t, f)) add(t, `reads ${path.basename(f)}`);
+    for (const t of tests) if (reads(t, f)) add(t, `reads ${path.basename(f)}`); else if (USES?.files.includes(f) && fresh(t) && uses(t, f)) add(t, `runs ${path.basename(f)}`);
     if (SCRIPTS['test:layout'] && /\.(css|html)$|\/(layout|shape|prompts|calendar|lines|you|person|app|projects)\.js$/.test(f)) notes.push(`${f} changes how pages look: also npm run test:layout, and npm run layout:sheet to see it`);
     continue;
   }
   let hit = false;
-  for (const t of tests) if (imports(t).has(f) || reads(t, f)) { add(t, `uses ${f}`); hit = true; }
+  const known = USES?.files.includes(f);
+  for (const t of tests) if ((known ? uses(t, f) : imports(t).has(f)) || reads(t, f)) { add(t, known && fresh(t) ? `runs ${f}` : `uses ${f}`); hit = true; }
   if (!hit) notes.push(`${f}: no test uses it`);
   if (/^collector\/(queries|sql|db|rollup)\.js$/.test(f) || /^[^/]+\/[\w-]*(database|store)\.js$/.test(f) && !/^(collector|companion)\//.test(f)) notes.push(`${f} can change speed: see docs/testing.md (Speed)`);
 }
@@ -59,5 +66,7 @@ for (const n of [...new Set(notes)]) console.log(`· ${n}`);
 if (!run.size) { console.log(changed.length ? 'No tests to run for these changes.' : ''); process.exit(0); }
 console.log(`${run.size} of ${tests.length} test files:`);
 for (const [t, why] of run) console.log(`  ${t}  (${why})`);
+const again = [...run.keys()].filter((t) => stale.includes(t));
+if (again.length) console.log(`· ${again.length} of them have no fresh record of what they run: recorded on this run`);
 if (dry) process.exit(0);
-process.exit(spawnSync('node', [path.join(ROOT, 'scripts/test.mjs'), ...run.keys()], { stdio: 'inherit', cwd: ROOT }).status ?? 1);
+process.exit(spawnSync('node', [path.join(ROOT, 'scripts/test.mjs'), ...run.keys()], { stdio: 'inherit', cwd: ROOT, env: { ...process.env, PUDDLE_RECORD: again.map((t) => path.basename(t)).join(',') } }).status ?? 1);

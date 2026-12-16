@@ -56,7 +56,7 @@ export default {
   },
 };
 
-const nearlyFull = (c) => (c?.full ? { kind: 'context', level: 'info', text: `${c.full} conversation${c.full === 1 ? '' : 's'} got nearly full (90%+)`, evidence: { full: c.full }, at: c.fullAt || null } : null);
+const nearlyFull = (c) => (c?.full ? { kind: 'context', level: 'info', text: `Context full (90%+) in ${c.full} conversation${c.full === 1 ? '' : 's'}`, evidence: { full: c.full }, at: c.fullAt || null } : null);
 const latest = (xs) => Math.max(0, ...xs.map(Number).filter(Number.isFinite)) || null;
 function when(fl, { row, mine, asks, e, streak }) {
   switch (fl.kind) {

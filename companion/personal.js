@@ -37,7 +37,7 @@ async function perfRoute(req, res, home) {
 
 const HELPER_VERSION = (() => { try { return fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'VERSION'), 'utf8').trim() || null; } catch { return null; } })() || `dev-${Date.now()}`;
 
-export function startPersonal({ home, port = 4601, log = () => {}, listen = true, share = null, shareNext = null, layout = null, site = null, onError = () => {}, onData = () => {} } = {}) {
+export function startPersonal({ home, port = 4601, log = () => {}, listen = true, share = null, shareNext = null, layout = null, colour = null, site = null, onError = () => {}, onData = () => {} } = {}) {
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   const store = openDb(path.join(home, 'personal.db'));
   for (const f of ['personal.db', 'personal.db-wal', 'personal.db-shm']) try { fs.chmodSync(path.join(home, f), 0o600); } catch {}
@@ -92,7 +92,7 @@ export function startPersonal({ home, port = 4601, log = () => {}, listen = true
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
         res.write(`retry: 3000\n\nevent: version\ndata: ${HELPER_VERSION}\n\n`); clients.add(res); req.on('close', () => clients.delete(res)); return;
       }
-      if (p === '/api/site-nav') {
+      if (p === '/api/site-nav' || p === '/api/me/nav') {
         const { r, why } = site ? await reach(site.nav().then((x) => { if (x?.status === 200) lastNav = x.data; return x; })) : {};
         if (r?.status === 200) return json(res, 200, r.data);
         if (why && site?.mac?.().connected) return json(res, 200, { ...(lastNav || { teams: [] }), [why]: true });
@@ -141,6 +141,15 @@ fetch('/api/app-signout', { method: 'POST', headers: { 'x-puddle': '1' } }).then
         const r = await (req.method === 'POST' ? layout.set(JSON.parse(b || '{}')) : layout.get()).catch(() => ({ status: 502, data: { error: "Couldn't reach Puddle" } }));
         return json(res, r.status, r.data);
       }
+      if (p === '/api/me/colour') {
+        if (!colour) return json(res, 404, { error: 'not available' });
+        if (req.method === 'GET') return json(res, 200, await colour.get());
+        if (req.method !== 'POST' || !fromPuddle(req) || (req.headers.origin && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(req.headers.origin))) return json(res, 403, { error: 'forbidden' });
+        let b = ''; for await (const c of req) { b += c; if (b.length > 1024) return json(res, 413, { error: 'too big' }); }
+        let body = {}; try { body = JSON.parse(b || '{}'); } catch {}
+        const r = await colour.set(body.colour);
+        return r ? json(res, 200, r) : json(res, 400, { error: 'bad colour' });
+      }
       if (p === '/api/recover') return trusted(req) ? json(res, 200, backfill.run({ full: true })) : json(res, 403, { error: 'forbidden' });
       if (p === '/api/flag-feedback') {
         if (!trusted(req)) return json(res, 403, { error: 'forbidden' });
@@ -179,8 +188,12 @@ fetch('/api/app-signout', { method: 'POST', headers: { 'x-puddle': '1' } }).then
           const name = p.slice(10), user = url.searchParams.get('user');
           if (name === 'limits') { const pl = site?.plan ? planNow(Object.values(site.plan())) : null; return json(res, 200, { people: pl ? [{ user_key: null, plan: pl, five_pct: pl.five_pct, week_pct: pl.week_pct }] : [] }); }
           const sp = new URLSearchParams(url.searchParams); sp.sort();
-          const r = await me.ask({ kind: 'card', name, search: sp.toString(), tz, user, projects: name === 'lines' && site?.projects ? site.projects() : null, contexts: name === 'work' ? (site?.contexts ? site.contexts() : {}) : null });
+          const r = await me.ask({ kind: 'card', name, search: sp.toString(), tz, user, projects: name === 'lines' && site?.projects ? site.projects() : null, contexts: name === 'work' ? (site?.contexts ? await site.contexts() : {}) : null });
           return r?.building ? json(res, 503, { building: true }) : r ? json(res, 200, r) : json(res, 404, { error: 'not found' });
+        }
+        if (/^\/api\/work\/(tree|series|tools)$/.test(p)) {
+          const r = await me.ask({ kind: 'work', what: p.slice(10), search: url.searchParams.toString(), tz, contexts: site?.contexts ? await site.contexts() : {} });
+          return r == null ? json(res, 404, { error: 'not found' }) : json(res, 200, r);
         }
         switch (p) {
           case '/api/live': return json(res, 200, { ...(await q.live(f)), health: { ...(await q.health()), recovery: backfill.status(), demo: false, hosted: true } });
@@ -198,6 +211,7 @@ fetch('/api/app-signout', { method: 'POST', headers: { 'x-puddle': '1' } }).then
       }
       if (p === '/' || p === '/index.html') { res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(ME, 'index.html'), 'utf8').replace(/<head>/i, `<head><meta name="puddle-version" content="${HELPER_VERSION}">`)); }
       if (p === '/popover') { res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(ME, 'popover.html'), 'utf8')); }
+      if (p === '/work') { res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, 'work.html'), 'utf8').replace(/<head>/i, `<head><meta name="puddle-version" content="${HELPER_VERSION}">`)); }
       if (p === '/mac') { res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(ME, 'mac.html'), 'utf8')); }
       if (p === '/dashboard') { res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store' }); return res.end(page()); }
       const base = p.startsWith('/me/') ? ME : PUBLIC;

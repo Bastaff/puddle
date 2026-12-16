@@ -42,15 +42,15 @@ test('scan: finds accounts, projects and loose spots on a fake machine', () => {
     put(path.join(home, '.claude.json'), { oauthAccount: { organizationUuid: 'org-acme', organizationType: 'claude_team', organizationName: 'Acme', emailAddress: 'dev@acme.io' } });
     put(path.join(home, '.claude/projects/x/s1.jsonl'), jsonl([
       { type: 'attachment', cwd: path.join(home, 'Library/Application Support/Claude/scratch'), sessionId: 's1', timestamp: t(30) },
-      { type: 'user', cwd: repo, sessionId: 's1', timestamp: t(30), message: { role: 'user', content: 'fix the bug' } },
-      { type: 'assistant', cwd: repo, sessionId: 's1', timestamp: t(29), message: { role: 'assistant', content: [] } },
+      { type: 'user', cwd: repo, sessionId: 's1', gitBranch: 'main', timestamp: t(30), message: { role: 'user', content: 'fix the bug' } },
+      { type: 'assistant', cwd: repo, sessionId: 's1', gitBranch: 'fix/login', timestamp: t(29), message: { role: 'assistant', content: [] } },
       { type: 'user', cwd: repo, sessionId: 's1', timestamp: t(28), message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } },
       { type: 'user', cwd: repo, sessionId: 's1', timestamp: t(27), message: { role: 'user', content: '<command-name>/clear</command-name>' } },
-      { type: 'user', cwd: repo, sessionId: 's1', timestamp: t(26), message: { role: 'user', content: [{ type: 'text', text: 'and add a test' }] } },
+      { type: 'user', cwd: repo, sessionId: 's1', gitBranch: 'HEAD', timestamp: t(26), message: { role: 'user', content: [{ type: 'text', text: 'and add a test' }] } },
     ]));
     put(path.join(home, '.claude-personal/.claude.json'), { oauthAccount: { organizationUuid: 'org-me', organizationType: 'claude_max' } });
     put(path.join(home, '.claude-personal/projects/y/s2.jsonl'), jsonl([
-      { type: 'user', cwd: side, sessionId: 's2', timestamp: t(20), message: { role: 'user', content: 'hello' } },
+      { type: 'user', cwd: side, sessionId: 's2', gitBranch: 'HEAD', timestamp: t(20), message: { role: 'user', content: 'hello' } },
       { type: 'assistant', cwd: side, sessionId: 's2', timestamp: t(19), message: { content: [] } },
       { type: 'ai-title', sessionId: 's2', aiTitle: 'Saying hello' },
     ]));
@@ -64,7 +64,7 @@ test('scan: finds accounts, projects and loose spots on a fake machine', () => {
     put(path.join(home, '.codex/auth.json'), { auth_mode: 'chatgpt', tokens: { account_id: 'acc-me', id_token: jwt({ 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus', organizations: [{ is_default: true, title: 'Personal' }] } }) } });
     const chat = path.join(home, 'Documents/Codex/2026-10-01/what-is-a-monad');
     put(path.join(home, '.codex/sessions/2026/10/01/rollout-1.jsonl'), jsonl([
-      { type: 'session_meta', timestamp: t(10), payload: { id: 'cx-1', cwd: chat, originator: 'Codex Desktop', creator_account_id: 'acc-me' } },
+      { type: 'session_meta', timestamp: t(10), payload: { id: 'cx-1', cwd: chat, originator: 'Codex Desktop', creator_account_id: 'acc-me', git: { branch: 'dev', commit_hash: 'abc' } } },
       { type: 'response_item', timestamp: t(10), payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>…' }] } },
       { type: 'response_item', timestamp: t(9), payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'what is a monad' }] } },
     ]));
@@ -94,6 +94,7 @@ test('scan: finds accounts, projects and loose spots on a fake machine', () => {
     assert.equal(r.sessions.length, 4);
     const title = Object.fromEntries(r.sessions.map((x) => [x.id, x.title]));
     assert.deepEqual(title, { s1: 'Fix the login bug', s2: 'Saying hello', s3: 'Lisbon trip', 'cx-1': 'Monads explained' });
+    assert.deepEqual(Object.fromEntries(r.sessions.map((x) => [x.id, x.branch])), { s1: 'fix/login', s2: null, s3: null, 'cx-1': 'dev' }, 'the latest named branch; HEAD is none');
     for (const s of r.sessions) assert.ok(Object.values(s.byDay).reduce((a, b) => a + b, 0) > 0);
     for (const id of ['claude-code', 'codex']) assert.ok(r.tools.find((t) => t.id === id)?.found, `${id} is found`);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
@@ -108,7 +109,7 @@ test('scan: a growing log is read on between scans, and gives what reading it wh
     fs.mkdirSync(a, { recursive: true }); fs.mkdirSync(b, { recursive: true });
     const rows = [];
     for (let i = 0; i < 60; i++) {
-      rows.push({ type: 'user', sessionId: 'g1', cwd: i % 3 ? a : b, entrypoint: 'cli', timestamp: t(300 - i), message: { role: 'user', content: `prompt ${i}` } });
+      rows.push({ type: 'user', sessionId: 'g1', cwd: i % 3 ? a : b, entrypoint: 'cli', gitBranch: i < 40 ? `b${i % 4}` : 'HEAD', timestamp: t(300 - i), message: { role: 'user', content: `prompt ${i}` } });
       rows.push({ type: 'assistant', sessionId: 'g1', cwd: i % 3 ? a : b, timestamp: t(300 - i), message: { content: [] } });
       if (i === 20) rows.push({ type: 'ai-title', aiTitle: 'First name' });
       if (i === 50) rows.push({ type: 'custom-title', customTitle: 'Given name' });
@@ -131,6 +132,7 @@ test('scan: a growing log is read on between scans, and gives what reading it wh
     assert.deepEqual(got, whole);
     const g1 = whole.sessions.find((s) => s.id === 'g1');
     assert.equal(g1.title, 'Given name');
+    assert.equal(g1.branch, 'b3');
     assert.equal(g1.prompts, 60);
     assert.ok(whole.sessions.some((s) => s.id === 'cx1'));
   } finally { fs.rmSync(home, { recursive: true, force: true }); }

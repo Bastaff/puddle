@@ -17,9 +17,7 @@ const PLATFORM = {
   },
 };
 const OPEN_GAPS = {
-  options: {
-    links: 'project and work drill-down pages exist only on the website (/project, /work); the app has no such pages yet',
-  },
+  options: {},
 };
 
 const scripts = (html) => [...html.matchAll(/<script[^>]*\ssrc="([^"]+)"/g)].map((m) => m[1]);

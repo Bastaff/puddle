@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DAY, readJson, exists, lsDir, cleanTitle, onPath, editorExtensions, existing, uniqInstalls, walk, eachRecord } from './util.js';
 import { makeFollower } from '../../collector/lines.js';
 
-const read = makeFollower(() => ({ title: null, aiTitle: null, rows: [] }));
+const read = makeFollower(() => ({ title: null, aiTitle: null, branch: null, rows: [] }));
 
 const WORK = /^claude_(team|enterprise)/;
 const PLAN_NAMES = { claude_team: 'Team', claude_enterprise: 'Enterprise', claude_max: 'Max', claude_pro: 'Pro' };
@@ -88,10 +88,11 @@ export default {
       let st; try { st = fs.statSync(f); } catch { continue; }
       if (st.mtimeMs < since) { read.logs.delete(f); continue; }
       const org = desktop.bySession.get(path.basename(f, '.jsonl'));
-      const s = { id: path.basename(f, '.jsonl'), tool: 'claude-code', account: org ? accountFor(org) : h.account, cwd: null, times: [], prompts: 0, surface: null, title: null, titleSource: null };
+      const s = { id: path.basename(f, '.jsonl'), tool: 'claude-code', account: org ? accountFor(org) : h.account, cwd: null, times: [], prompts: 0, surface: null, title: null, titleSource: null, branch: null };
       const cwds = new Map();
       const { s: log, text } = read.follow(f, st);
       eachRecord(text, (r) => {
+        if (r.gitBranch && r.gitBranch !== 'HEAD') log.branch = String(r.gitBranch).slice(0, 100);
         if (r.type === 'custom-title' && r.customTitle) { log.title = cleanTitle(r.customTitle); return; }
         if (r.type === 'ai-title' && r.aiTitle) { log.aiTitle = cleanTitle(r.aiTitle); return; }
         const t = Date.parse(r.timestamp);
@@ -99,7 +100,7 @@ export default {
         const turn = r.type === 'user' || r.type === 'assistant';
         log.rows.push([t, turn && r.cwd ? r.cwd : null, r.entrypoint || null, turn, isPrompt(r)]);
       });
-      s.title = log.title;
+      s.title = log.title; s.branch = log.branch;
       const aiTitle = log.aiTitle;
       for (const [t, cwd, entry, turn, prompt] of log.rows) {
         if (t < since) continue;

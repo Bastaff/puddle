@@ -8,6 +8,7 @@ import { claudePlans, claudeHistoryFile } from './scan.js';
 import { scanThread } from './scan-thread.js';
 import { topConversations } from '../collector/queries.js';
 import { startPersonal } from './personal.js';
+import { makeColour } from './colour.js';
 import { makeCloud, serviceUrl } from './cloud.js';
 import { makeUpdater, currentVersion, currentBuilt } from './update.js';
 import { makeErrors, setupReport, statusLineIsPuddle, whyOf } from './report.js';
@@ -77,6 +78,7 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
   const personal = startPersonal({ home: dir, port: port + 1, log, listen, onData: () => sendSoon(), onError: (k) => errors.note(k), share: (action, body) => cloud.share(action, body),
     shareNext: () => { const on = Date.now() - shareAsk < 120_000; shareAsk = 0; return on; },
     layout: { get: () => cloud.layouts(), set: (b) => cloud.setLayout(b) },
+    colour: makeColour({ dir, cloud: () => cloud, name: () => (cloud.email() || '').split('@')[0], log }),
     site: { sending: () => sending(), update: () => updater.state, install: () => updater.install(), check: () => updater.check(), work: (from) => workFromScan(getScan(), from), plan: () => labelPlans(plan.latest(), getScan()),
       report: {
         async preview() {
@@ -98,8 +100,8 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
       },
       mac: () => ({ connected: cloud.connected(), email: cloud.email(), website: Boolean(serviceUrl(env)), version: currentVersion(), accounts: (getScan().accounts || []).filter((a) => Object.keys(a.surfaces || {}).length)
         .map(({ tool, kind, org, plan }) => ({ tool, kind, org, plan })) }),
-      contexts: () => Object.fromEntries((getScan().sessions || []).filter((x) => x.id && (x.repo || x.folder)).map((x) => [x.id, { repo: x.repo || null, folder: x.repo ? null : x.folder, title: x.title || null }])),
-      projects: () => Object.fromEntries((getScan().sessions || []).filter((x) => x.id && (x.repo || x.folder)).map((x) => [x.id, x.repo || x.folder])), nav: () => cloud.nav(), link: (next) => cloud.dashboardLink(next), signOut: async () => { await cloud.signOut(); fs.rmSync(choicesFile, { force: true }); } } });
+      contexts: async () => Object.fromEntries(((await scanNow()).sessions || []).filter((x) => x.id && (x.repo || x.folder)).map((x) => [x.id, { repo: x.repo || null, folder: x.repo ? null : x.folder, title: x.title || null, branch: x.branch || null }])),
+      projects: () => Object.fromEntries((getScan().sessions || []).filter((x) => x.id && (x.repo || x.folder)).map((x) => [x.id, x.repo || x.folder])), nav: async () => { const r = await cloud.nav(); if (!env.PUDDLE_DEV && r?.data) delete r.data.demo; return r; }, link: (next) => cloud.dashboardLink(next), signOut: async () => { await cloud.signOut(); fs.rmSync(choicesFile, { force: true }); } } });
   let cached = null, scanning = null;
   const EMPTY = { days: 90, scannedAt: 0, tools: [], plans: [], accounts: [], places: [], sessions: [], daily: [], totals: { sessions: 0, prompts: 0, minutes: 0, activeDays: 0 }, blindSpots: [] };
   const scanner = scanThread({ home, env, log });

@@ -1,5 +1,5 @@
 import { workSchema, refreshWork, fillWork } from './worktable.js';
-import { fastSchema, unmarkSessionRun, unmarkUser, pqSessionRun, pqUser, pfRefresh, promptIdsOf } from './fast.js';
+import { fastSchema, unmarkSessionRun, unmarkUser, pqSessionRun, pqUser, pfRefresh, promptIdsOf, PQ_KEY } from './fast.js';
 
 export const QUARTER = 900_000;
 export const ROLLUP_VERSION = 4;
@@ -94,7 +94,7 @@ function insertGrouped(S, cond) {
 export async function rebuildRollup(S) {
   await S.run(`DELETE FROM event_rollup`);
   await S.run(`DELETE FROM event_day_done`);
-  await S.run(`DELETE FROM rollup_state WHERE k IN ('pq', 'work')`);
+  await S.run(`DELETE FROM rollup_state WHERE k IN ('pq', ?, 'work')`, [PQ_KEY]);
   await S.run(insertGrouped(S, '1 = 1'));
   await S.run(`DELETE FROM active_run`);
   await S.run(insertRuns(S, '1 = 1'));

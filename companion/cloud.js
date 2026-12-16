@@ -89,24 +89,24 @@ export function makeCloud({ dir, env = process.env, fetchImpl = fetch, log = () 
     let n = 0, one = false;
     const todo = [];
     for (const s of scanData.sessions || []) {
-      const sig = `${s.repo}|${s.folder}|${s.title || ''}`;
+      const base = `${s.repo}|${s.folder}|${s.title || ''}`, sig = s.branch ? `${base}|${s.branch}` : base;
       if (!s.id || s.end < since || sent[s.id] === sig) continue;
       const a = accounts[s.account], id = s.account?.split(':').slice(1).join(':');
       const account = a && id && !['none', 'api-key', 'cloud'].includes(id)
         ? { org_hash: fingerprint(id), type: String(a.plan || a.kind || ''), name: a.kind === 'work' ? a.org || '' : '' } : undefined;
-      todo.push({ sig, body: { session_id: s.id, agent: s.tool, repo: s.repo ? `https://${s.repo}` : '', folder: s.folder || '', title: s.title || '', source: 'app', account } });
+      todo.push({ sig, base, body: { session_id: s.id, agent: s.tool, repo: s.repo ? `https://${s.repo}` : '', folder: s.folder || '', title: s.title || '', branch: s.branch || '', source: 'app', account } });
     }
     const save = () => fs.writeFileSync(sentFile, JSON.stringify({ signIn, sent }), { mode: 0o600 });
     for (let i = 0; i < todo.length;) {
       if (one) {
         const t = todo[i++];
         const r = await call('POST', '/api/session-context', t.body).catch(() => null);
-        if (r?.status === 200) { sent[t.body.session_id] = t.sig; n++; save(); }
+        if (r?.status === 200) { sent[t.body.session_id] = r.data?.branch ? t.sig : t.base; n++; save(); }
         continue;
       }
       const chunk = todo.slice(i, i + CONTEXT_BATCH);
       const r = await call('POST', '/api/session-context', { sessions: chunk.map((t) => t.body) }).catch(() => null);
-      if (r?.status === 200 && r.data?.saved != null) { for (const t of chunk) sent[t.body.session_id] = t.sig; n += chunk.length; save(); i += chunk.length; }
+      if (r?.status === 200 && r.data?.saved != null) { for (const t of chunk) sent[t.body.session_id] = r.data.branch ? t.sig : t.base; n += chunk.length; save(); i += chunk.length; }
       else if (r?.status === 200 || r?.status === 400) one = true;
       else break;
       if (i < todo.length) await new Promise((ok) => setTimeout(ok, CONTEXT_GAP));
@@ -260,6 +260,8 @@ export function makeCloud({ dir, env = process.env, fetchImpl = fetch, log = () 
     },
     async layouts() { return call('GET', '/api/me/layout'); },
     async setLayout(body) { return call('POST', '/api/me/layout', body); },
+    async colour() { return call('GET', '/api/me/colour'); },
+    async setColour(body) { return call('POST', '/api/me/colour', { colour: body?.colour, at: body?.at }); },
     async join(code, team) {
       const share = toShare(team);
       const r = await call('POST', '/api/app/join', { code, share });

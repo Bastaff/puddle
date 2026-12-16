@@ -190,3 +190,8 @@ html:has(.showcase) body { overflow-x: clip; }
 .tp .rp details summary { cursor: pointer; font-size: 14px; color: var(--muted); }
 .tp .rp pre { max-height: 320px; overflow: auto; font-size: 11.5px; line-height: 1.45; padding: 10px 12px; margin: 8px 0 0; border-radius: calc(10px * var(--sq)); background: color-mix(in srgb, var(--ink) 5%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
 .tp .linkish { border: 0; background: none; font: inherit; font-weight: 800; color: var(--s2); padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.tp .sh-work { padding: 0 0 0.75rem 1.5rem; border-top: 1px solid var(--grid); }
+.tp .sh-work[hidden] { display: none; }
+.tp .sh-work .sh-ex { margin: 0.75rem 0 0.25rem; }
+.tp .sh-work .srow { padding: 0.5rem 0; }
+.tp .sh-work .srow:first-of-type { border-top: 0; }

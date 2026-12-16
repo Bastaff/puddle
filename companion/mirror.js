@@ -16,7 +16,7 @@ export const SENT = new Set(['event.sequence', 'recovered_from', 'cost_estimated
   'query_source', 'total_tokens', 'ttft_ms', 'context_window', 'effort', 'num_non_blocking_error', 'source', 'status_code', 'error_type', 'trigger',
   'prompt.source', 'prompt.subkind', 'prompt.queued', 'prompt.command', 'permission_mode', 'queued_ms', 'images', 'thinking_ms', 'thinking_tokens', 'reasoning_tokens', 'stop_reason', 'aborted', 'requested_model',
   'background', 'input_stream_ms', 'interrupted', 'denial', 'sandboxed', 'tool_ms', 'bg_ms', 'during_tool', 'attempt', 'retry_in_ms', 'max_retries',
-  'total_ms', 'api_ms', 'api_ms_no_retry', 'codex.source', 'thread_source', 'parent_thread', 'mode', 'reason']);
+  'total_ms', 'api_ms', 'api_ms_no_retry', 'codex.source', 'thread_source', 'parent_thread', 'mode', 'reason', 'cmd_kind', 'ext', 'agent.title']);
 
 const WINDOW = 90 * 86400_000;
 const BATCH = 200, GAP = 1200, V = 4, BODY_MOST = 8 * 1024 * 1024, BATCH_LEAST = 50, PACE_MAX = 10_000, TICK_BUDGET = 25_000, POST_WAIT = 120_000, PREVIEW_PART = 2 * 1024 * 1024, PREVIEW_BUSY = 300_000;

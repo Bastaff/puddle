@@ -1,7 +1,9 @@
 import '/fmt.js';
+import '/colour.js';
 import { CARDS, K } from '/craft.js';
 
 const { esc } = globalThis.PuddleFmt;
+const Colour = globalThis.PuddleColour;
 import { hover, rows, hideTip, learn } from '/tips.js';
 import '/teamcards.js';
 import { SOLO, soloTeam } from '/solo.js';
@@ -17,7 +19,7 @@ export const CAT = {
 };
 const RANGES = { '1d': ['Today', 1], '7d': ['Last 7 days', 7], '30d': ['Last 30 days', 30], '90d': ['Last 90 days', 90] };
 
-export function mountPerson(el, { api, cards = null, card = null, stream = null, you = false, back = null, links = {}, public: open = false }) {
+export function mountPerson(el, { api, cards = null, card = null, stream = null, you = false, back = null, links = {}, public: open = false, work = null }) {
   let range = '7d', data = null, win = null;
   try { range = sessionStorage.getItem('pv-range') || '7d'; } catch {}
   if (!RANGES[range]) range = '7d';
@@ -41,7 +43,7 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
   const rate = you && document.body.classList.contains('personal');
   const per = () => (range === '1d' ? PuddleWhen.dayLabel() : RANGES[range][0]);
   const ctxOf = (p, r) => ({ data, p, r, win, days: days(), period: per(), links, rate, reload: () => { lastLoad = 0; load(); } });
-  const teamCtx = (p) => { const team = soloTeam(data); return { team, period: per(), win, days: days(), cat: { CATS: Object.keys(CAT), CAT }, colorOf: () => 'var(--s1)', nameOf: () => (you ? 'You' : first(p)), lines: team.codeLines }; };
+  const teamCtx = (p) => { const team = soloTeam(data); return { team, period: per(), win, days: days(), cat: { CATS: Object.keys(CAT), CAT }, colorOf: () => Colour.cssOf(p), nameOf: () => (you ? 'You' : first(p)), lines: team.codeLines }; };
   const TEAM = ['when', 'what', 'prompts', 'tokens', 'code', 'models', 'plugins'];
   const kindOf = (id) => (SOLO[id] ? 'solo' : TEAM.includes(id) ? 'team' : CARDS[id] ? 'me' : null);
   const defOf = (id) => ({ solo: SOLO, team: globalThis.TeamCards || {}, me: CARDS }[kindOf(id)]?.[id]);
@@ -49,6 +51,7 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
   const cardsHTML = (p, r) => {
     const sig = JSON.stringify([PuddleWhen.key(range), win?.from, data.codeLines ? data.codeLines.length : -1, r?.heat ? Math.floor(r.now / 36e5) : 0, Math.floor(Date.now() / 6e4)]);
     return Layout.PAGES.person.map((c) => c.id).filter((id) => layout.visible(id) && defOf(id)).map((id) => {
+      if (id === 'what' && work) return { key: id, html: '<section data-card="what" class="card cr" aria-label="Work"></section>', sig: 'work' };
       let html;
       try { html = defOf(id).html({ ...ctxFor(id, p, r), size: layout.size(id) || 'm' }); } catch (e) { html = K.none(id, Layout.PAGES.person.find((c) => c.id === id)?.title || '', '', '—', '', layout.size(id) || 'm'); }
       html = html.replace(/^\s*<(\w+)/, `<$1 data-card="${id}"`);
@@ -85,6 +88,7 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
     const { person: p = {}, rhythm: r } = data;
     const name = you ? 'Me' : (p.name || (p.email || '').split('@')[0] || 'Someone');
     document.body.dataset.who = name;
+    Colour.accent(Colour.of(p));
     if (!you) globalThis.PuddleBar?.title(name);
     if (!parts.size) el.innerHTML = '';
     const fresh = patch(cardsHTML(p, r));
@@ -92,14 +96,34 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
     const opt = { hover, rows };
     for (const id of fresh) {
       const d = defOf(id), node = parts.get(id)?.node;
-      if (!d?.draw || !node || node.dataset.none || node.dataset.wait) continue;
+      if (!d?.draw || !node || node.dataset.none || node.dataset.wait || (id === 'what' && work)) continue;
       try { d.draw(node, ctxFor(id, p, r), opt); } catch {}
     }
+    if (work) workCard(parts.get('what')?.node, p);
     el.removeAttribute('aria-busy');
     if (onScreen === range) el.classList.remove('switching');
     document.body.classList.toggle('learn', learn.on);
     paintBar();
   };
+  let tree = null;
+  const liveGap = () => (document.documentElement.classList.contains('embed') ? 10_000 : 60_000);
+  function workCard(node, p) {
+    const key = p?.user_key;
+    if (tree && (tree.el !== node || tree.key !== key)) { tree.t.destroy(); tree = null; }
+    if (!node || key == null) return;
+    if (!tree) {
+      const nm = you ? 'You' : first(p);
+      const provider = work.provider({ only: key });
+      tree = { el: node, key, data, provider, t: globalThis.PuddleWorkTree.card(node, { provider, gap: liveGap(), range, open: [key], colorOf: () => Colour.cssOf(data?.person || p), nameOf: () => nm,
+        ...(open ? {} : { onPerson: (k, pick) => { location.href = work.href({ person: k, range, project: pick?.project, session: pick?.session, from: document.body.dataset.who || nm }); } }) }) };
+      const fade = () => { const t = node.querySelector(':scope > .tree'); if (t) t.classList.toggle('more', t.scrollTop + t.clientHeight < t.scrollHeight - 2); };
+      node.addEventListener('scroll', fade, { passive: true, capture: true });
+      let raf = 0; new MutationObserver(() => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; fade(); }); }).observe(node, { childList: true, subtree: true });
+      return;
+    }
+    tree.t.setRange(range);
+    if (tree.data !== data) { tree.data = data; tree.t.update(); }
+  }
   let onScreen = null, busy = false, more = false, shown = null, staleTries = 0, staleTimer = null;
   const mounted = Date.now(), local = you && document.body.classList.contains('personal');
   const kept = () => { try { return local ? localStorage : sessionStorage; } catch { return null; } };
@@ -211,22 +235,28 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
     Object.assign(data, r); draw(); globalThis.PuddlePerf?.card(name);
   }
   load();
-  let lastLoad = Date.now(), liveTimer = null;
-  const soon = () => { if (liveTimer) return; liveTimer = setTimeout(() => { liveTimer = null; lastLoad = Date.now(); load().then(() => globalThis.PuddlePerf?.live('drawn')); }, Math.max(0, lastLoad + (document.documentElement.classList.contains('embed') ? 10_000 : 60_000) - Date.now())); };
+  let lastLoad = Date.now(), liveTimer = null, owed = false;
+  const soon = () => { if (liveTimer) return; liveTimer = setTimeout(() => { liveTimer = null; if (document.hidden) { owed = true; return; } lastLoad = Date.now(); load().then(() => globalThis.PuddlePerf?.live('drawn')); }, Math.max(0, lastLoad + liveGap() - Date.now())); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && owed) { owed = false; soon(); } });
   if (stream) {
     const connect = () => { try {
       const es = new EventSource(stream);
       globalThis.PuddleBar?.stream(false);
       es.onopen = () => globalThis.PuddleBar?.stream(true);
       es.addEventListener('version', (ev) => globalThis.PuddleHeal?.saw(ev.data));
-      es.addEventListener('update', (ev) => { try { const d = JSON.parse(ev.data); if (d?.version) globalThis.PuddleHeal?.saw(d.version); } catch {}
-        globalThis.PuddlePerf?.live('arrived'); soon(); });
+      es.addEventListener('update', (ev) => { let d = null; try { d = JSON.parse(ev.data); if (d?.version) globalThis.PuddleHeal?.saw(d.version); } catch {}
+        const feed = !open && Array.isArray(d?.feed) ? d.feed : null, me = data?.person?.user_key;
+        if (feed) tree?.provider.feed?.(feed);
+        globalThis.PuddlePerf?.live('arrived');
+        if (you && !open) Colour.refresh?.();
+        if (!feed || me == null || feed.some((r) => r.user_key === me)) soon(); });
       es.onerror = () => { globalThis.PuddleBar?.stream(false); if (es.readyState === EventSource.CLOSED) setTimeout(() => { connect(); soon(); }, 5000 + Math.random() * 10_000); };
     } catch {} };
     connect();
   }
   addEventListener('puddle:online', () => load());
-  setInterval(draw, 30_000);
+  addEventListener('puddle-colour', () => draw());
+  setInterval(() => { if (!document.hidden) draw(); }, 30_000);
   if (local) {
     const catchUp = async () => {
       const d = await fetch('/api/catchup').then((x) => (x.ok ? x.json() : null)).catch(() => null);
