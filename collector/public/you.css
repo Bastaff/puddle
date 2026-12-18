@@ -147,6 +147,12 @@ html[data-motion="full"] .cr-grow .cr-sqc { transform-box: fill-box; transform-o
 html[data-motion="full"] .cr-grow .cr-shipline { stroke-dasharray: 1; animation: cr-draw 1.1s cubic-bezier(.5, 0, .2, 1) both; }
 html[data-motion="full"] .cr-grow .cr-kr em i, html[data-motion="full"] .cr-grow .cr-runs i, html[data-motion="full"] .cr-grow .cr-sbar i { transform-origin: 0 50%; animation: cr-wide .8s var(--spring-gentle, cubic-bezier(.2, .8, .2, 1)) both; }
 @keyframes cr-wide { from { transform: scaleX(0); } }
+html.embed[data-motion="full"] .sh-hero { animation-duration: .25s; }
+html.embed[data-motion="full"] .cr-grow .cr-wide { animation-duration: .3s; animation-delay: calc(80ms + var(--d, 0) * 28ms); }
+html.embed[data-motion="full"] .cr-grow .cr-bar { animation-duration: .28s; animation-delay: calc(var(--d, 0) * 6ms); }
+html.embed[data-motion="full"] .cr-grow .cr-sqc { animation-duration: .2s; animation-delay: calc(var(--d, 0) * 4ms); }
+html.embed[data-motion="full"] .cr-grow .cr-shipline { animation-duration: .45s; }
+html.embed[data-motion="full"] .cr-grow .cr-kbar i, html.embed[data-motion="full"] .cr-grow .cr-kr em i, html.embed[data-motion="full"] .cr-grow .cr-runs i, html.embed[data-motion="full"] .cr-grow .cr-sbar i { animation-duration: .3s; }
 @container card (max-width: 26.25rem) { .cr-big { font-size: min(2.75rem, 17cqi); } .cr-runs i { font-size: 0.9375rem; } }
 .cr-plan { display: inline-flex; align-items: center; gap: 0.3125rem; margin-left: auto; font-size: 0.75rem; font-weight: 800; color: var(--ink-2); cursor: default; }
 .cr-plan .t { fill: none; stroke: var(--wash); stroke-width: 3; }

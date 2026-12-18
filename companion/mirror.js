@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { fingerprint } from './cloud.js';
 import { CARDS, tableOf } from '../collector/cards/index.js';
 import { SUMS_VERSION } from '../collector/cards/mac.js';
-import { WORK_VERSION } from '../collector/worktable.js';
+import { WORK_VERSION, QUARTERS } from '../collector/worktable.js';
 
 const s = (key, v) => ({ key, value: { stringValue: String(v) } });
 const COLS = { prompt_id: 'prompt.id', tool_name: 'tool_name', duration_ms: 'duration_ms', model: 'model', input_tokens: 'input_tokens', output_tokens: 'output_tokens',
@@ -58,8 +58,8 @@ function summariesCurrent(db) {
     if (has('card_state')) {
       const st = new Map(db.prepare('SELECT name, version, ready FROM card_state').all().map((r) => [r.name, r]));
       if (!CARDS.every((c) => Number(st.get(c.name)?.version) === c.version && Number(st.get(c.name)?.ready) === 1)) return false;
-      const v = new Map(db.prepare(`SELECT k, v FROM rollup_state WHERE k IN ('sums', 'work', ?)`).all(`workq${WORK_VERSION}`).map((r) => [r.k, r.v]));
-      if (v.get('sums') !== SUMS_VERSION || v.get('work') !== String(WORK_VERSION) || v.get(`workq${WORK_VERSION}`) !== 'done') return false;
+      const v = new Map(db.prepare(`SELECT k, v FROM rollup_state WHERE k IN ('sums', 'work', ?)`).all(QUARTERS).map((r) => [r.k, r.v]));
+      if (v.get('sums') !== SUMS_VERSION || v.get('work') !== String(WORK_VERSION) || v.get(QUARTERS) !== 'done') return false;
     }
     return !(has('rollup_dirty') && db.prepare('SELECT 1 FROM rollup_dirty WHERE bucket < ? LIMIT 1').get(Date.now() - 2 * QUARTER));
   } catch { return false; }

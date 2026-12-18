@@ -83,11 +83,31 @@ export function resolveHuman(segs, presence = null) {
   const p = presence || { sampled: [], present: [] };
   const out = [];
   for (const s of segs) {
-    if (s.kind === 'youw') { for (const iv of p.present) { const x = intersect([s.a, s.b], iv); if (x && x[1] > x[0]) out.push({ ...s, kind: 'you', a: x[0], b: x[1] }); } }
-    else if (s.kind === 'you') { for (const [a, b] of minus([s.a, s.b], p.sampled)) out.push({ ...s, a, b }); }
+    if (s.kind === 'youw') { const a = s.b - s.a >= WINDOW - 1 ? s.b - RUN_GAP : s.a; for (const iv of p.present) { const x = intersect([a, s.b], iv); if (x && x[1] > x[0]) out.push({ ...s, kind: 'you', a: x[0], b: x[1], act: s.act ?? s.b }); } }
+    else if (s.kind === 'you') { for (const [a, b] of minus([s.a, s.b], p.sampled)) out.push({ ...s, a, b, act: s.act ?? s.b }); }
     else out.push(s);
   }
   return out;
+}
+
+export function attributeHuman(segs) {
+  const you = segs.filter((s) => s.kind === 'you' && s.b > s.a);
+  if (you.length < 2) return segs;
+  const act = (s) => s.act ?? s.b, sid = (s) => String(s.session ?? '');
+  const first = (x, y) => act(x) < act(y) || (act(x) === act(y) && sid(x) < sid(y));
+  const ev = you.flatMap((s, i) => [[s.a, 1, i], [s.b, -1, i]]).sort((x, y) => x[0] - y[0]);
+  const on = new Set(), out = [];
+  for (let k = 0, t = null; k < ev.length;) {
+    const x = ev[k][0];
+    if (on.size && x > t) {
+      let w = null; for (const i of on) if (!w || first(you[i], w)) w = you[i];
+      const last = out.at(-1);
+      if (last && last.src === w && last.b === t) last.b = x; else out.push({ src: w, a: t, b: x });
+    }
+    while (k < ev.length && ev[k][0] === x) { const [, d, i] = ev[k++]; if (d > 0) on.add(i); else on.delete(i); }
+    t = x;
+  }
+  return [...segs.filter((s) => s.kind !== 'you'), ...out.map(({ src, a, b }) => ({ ...src, a, b }))];
 }
 
 const sweep = (pieces) => {

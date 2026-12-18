@@ -41,7 +41,7 @@
   const kk = (tag, ...parts) => [tag, ...parts.filter((p) => p != null).map((p) => encodeURIComponent(p))].join('|');
   const sumMin = (xs) => xs.reduce((a, x) => a + (x.minutes || 0), 0);
   const MET = [['a', 'Agents', 'color-mix(in srgb, var(--c) 50%, transparent)'], ['y', 'Human', 'var(--c)'], ['p', 'Prompts', 'var(--ink)'], ['t', 'Tool calls', 'var(--s7)'], ['c', 'Cost', 'var(--gold-2)'], ['x', 'Context', 'var(--s6)'], ['l', 'Added', 'var(--s3)'], ['r', 'Removed', 'var(--removed, #f06c66)']];
-  const PRE = { time: ['Time', 'clock', ['a', 'y'], 'bars'], activity: ['Activity', 'conv', ['p', 't'], 'line'], cost: ['Cost', 'coin', ['c', 'x'], 'line'], code: ['Code', 'code', ['l', 'r'], 'mirror'] };
+  const PRE = { time: ['Time', 'clock', ['y', 'a'], 'bars'], activity: ['Activity', 'conv', ['p', 't'], 'line'], cost: ['Cost', 'coin', ['c', 'x'], 'line'], code: ['Code', 'code', ['l', 'r'], 'mirror'] };
   const metVal = (k, v) => (k === 'a' || k === 'y' ? hmm(v) : k === 'c' ? `$${v >= 10 ? Math.round(v).toLocaleString() : v.toFixed(2)}` : k === 'x' ? big(Math.round(v)) : k === 'l' ? `+${big(Math.round(v))}` : k === 'r' ? `−${big(Math.round(v))}` : Math.round(v).toLocaleString());
   const textW = (() => { let g; return (t, fs) => { g ||= document.createElement('canvas').getContext('2d'); g.font = `900 ${fs}px Outfit, system-ui, sans-serif`; return g.measureText(t.toUpperCase()).width + t.length * 0.08 * fs; }; })();
   const remPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -215,14 +215,13 @@
   }
 
   const tok = (v) => (v > 0 ? `<span class="tk">${ic('token')}${esc(big(Math.round(v)))}</span>` : '');
-  const tokTip = (v) => ['Tokens', v > 0 ? Math.round(v).toLocaleString() : ''];
   const frac = (S, m) => Math.min(1, (m || 0) / (DAY_MIN * days(S.range))).toFixed(4);
   function row(S, o) {
     const tag = o.btn ? 'button' : 'div', txt = o.txt || hmm(o.min);
-    if (o.tip) S.tips.set(o.k, o.tip);
     const name = `<span class="nm"${o.go ? ` data-go="${esc(JSON.stringify(o.go))}"` : ''}>${esc(o.name)}</span>${o.mark || ''}${o.side ? `<small>${esc(o.side)}</small>` : ''}`;
-    const body = `<span class="rb"><i style="--w:${frac(S, o.min)}"></i>${o.av || ''}${name}<span class="ts"></span>${tok(o.tok)}<b data-n="${esc(txt)}">${digits(txt)}</b></span>`;
-    return [o.k, `<${tag} class="row ${o.cls}${o.live ? ' live' : ''}${o.pick && o.pick === S.pickKey ? ' picked' : ''}"${o.pick ? ` data-pick="${esc(o.pick)}"` : ''} style="--c:${o.c || C};--on:${globalThis.PuddleColour?.inkFor(o.c) || '#fff'}" data-k="${esc(o.k)}"${o.tip ? ` data-tip="${esc(o.k)}"` : ''}${o.btn ? ` type="button" tabindex="-1"${o.attrs || ''}` : ''}>${tr(o.tree || [])}${o.lead || ''}${body}</${tag}>`];
+    const hum = o.hum != null ? hmm(o.hum) : null, say = [o.name, ...(o.say || []), `${txt} agents`, hum ? `${hum} human` : '', o.tok > 0 ? `${big(Math.round(o.tok))} tokens` : ''].filter(Boolean).join(', ');
+    const body = `<span class="rb"><i style="--w:${frac(S, o.min)}"></i>${o.av || ''}${name}<span class="ts"></span>${tok(o.tok)}<b><span class="ag" data-n="${esc(txt)}">${ic('sub')}${digits(txt)}</span>${hum ? `<span class="hm" data-n="${esc(hum)}">${ic('human')}${digits(hum)}</span>` : ''}</b></span>`;
+    return [o.k, `<${tag} class="row ${o.cls}${o.live ? ' live' : ''}${o.pick && o.pick === S.pickKey ? ' picked' : ''}"${o.pick ? ` data-pick="${esc(o.pick)}"` : ''} style="--c:${o.c || C};--on:${globalThis.PuddleColour?.inkFor(o.c) || '#fff'}" data-k="${esc(o.k)}" aria-label="${esc(say)}"${o.btn ? ` type="button" tabindex="-1"${o.attrs || ''}` : ' role="group"'}>${tr(o.tree || [])}${o.lead || ''}${body}</${tag}>`];
   }
   const track = (k, cls, c, tree, lead = '<span class="nd"></span>') => [k, `<div class="row skr ${cls}" style="--c:${c || 'var(--muted)'}" data-k="${esc(k)}" aria-hidden="true">${tr(tree)}${lead}<span class="rb"></span></div>`];
   const tracks = (k, n, cls, c, pre) => { const m = Math.max(1, Math.min(n || 1, 8)); return Array.from({ length: m }, (_, i) => track(`${k}|sk${i}`, cls, c, pre ? [...pre, i === m - 1 ? 'l' : 't'] : [])); };
@@ -241,44 +240,43 @@
     rows.forEach((s, j) => {
       const nm = s.title || s.type || 'Subagent';
       const pick = pickOf(S, [p.name, c.session, s.id]);
-      out.push(row(S, { c: col, cls: 'part sub', tree: [...pre, j === rows.length - 1 && !rest && !wait ? 'l' : 't'], k: kk('s', x.key, p.name, c.session, s.id), pick, btn: Boolean(pick), tip: tt(nm, [['Kind', s.title ? s.type : ''], ['Model', s.model], ['Started by', ag], ['Time', dur(s.minutes || 0)], tokTip(s.tokens)]), lead: `<span class="nd" style="color:${tint(c.agent)}">${ic('sub')}</span>`, name: nm, min: s.minutes, tok: s.tokens }));
+      out.push(row(S, { c: col, cls: 'part sub', tree: [...pre, j === rows.length - 1 && !rest && !wait ? 'l' : 't'], k: kk('s', x.key, p.name, c.session, s.id), pick, btn: Boolean(pick), say: [s.title ? s.type : '', s.model, ag], lead: `<span class="nd" style="color:${tint(c.agent)}">${ic('sub')}</span>`, name: nm, min: s.minutes, tok: s.tokens }));
     });
     if (wait) out.push(...tracks(`${ck}|sw`, (d.rest?.count || 1), 'part sub', col, pre));
     if (rest) out.push(row(S, { c: col, cls: 'more sub', btn: true, attrs: ` data-more="${esc(kk('m', x.key, p.name, c.session))}"`, k: kk('m', x.key, p.name, c.session), tree: [...pre, 'l'], name: `+${rest.count.toLocaleString()} more`, min: rest.minutes, tok: rest.tokens }));
     return out;
   }
 
-  function convRows(S, x, p, pre, col, n0) {
+  function convRows(S, x, p, pre, col) {
     const out = [], q = { person: x.key, project: p.name }, { d, wait } = level(S, q), pk = kk('j', x.key, p.name);
     if (!d) return tracks(`${pk}|c`, Math.min(p.convs || 1, 5), 'conv', col, pre);
     const rows = d.rows || [], rest = !wait && d.rest?.count ? d.rest : null, n = rows.length + (rest || wait ? 1 : 0);
     rows.forEach((c, i) => {
       const last = i === n - 1, ck = kk('c', x.key, p.name, c.session), on = S.conv.has(ck), ns = c.subs || 0, ag = agName(c.agent), title = c.title || 'Untitled', t = tint(c.agent);
       const pick = pickOf(S, [p.name, c.session]), go = S.mode === 'card' && S.o.onPerson ? { person: x.key, project: p.name, session: c.session } : null;
-      const cr = rateConv(S, c, d), cm = grow(S, ck, d, c.minutes, [cr[0] / Math.max(n0, cr[0], 1), cr[1]]);
-      out.push(row(S, { c: col, cls: 'conv', k: ck, pick, go, live: isLive(S, convAt(S, c, d)), tip: tt(title, [['Agent', ag], ['Subagents', ns || ''], ['Branch', c.branch], ['Last worked', lastOf(c)], ['Days', c.days], ['Agent time', hmm(cm)], tokTip(c.tokens)]), btn: Boolean(ns || pick || go), attrs: ns ? ` data-conv="${esc(ck)}" aria-expanded="${on}"` : pick ? '' : ' data-kgo', tree: [...pre, last ? 'l' : 't'], lead: `<span class="nd k3${on ? ' on' : ''}">${ns ? `<span class="cb">${ic('conv')}<span class="rbt" style="color:${t}">${ic('sub')}${ic('sub')}<i></i>${ic('sub')}</span></span>` : ic('conv')}</span>`, name: title, mark: logo(S, c.agent) + (ns ? `<span class="sc" style="color:${t}"><em>×${ns}</em></span>` : ''), side: lastOf(c), min: cm, tok: c.tokens }));
+      const cr = rateConv(S, c, d), cm = grow(S, ck, d, c.minutes, cr);
+      out.push(row(S, { c: col, cls: 'conv', k: ck, pick, go, live: isLive(S, convAt(S, c, d)), say: [ag, ns ? `${ns} subagents` : '', c.branch, lastOf(c), c.days ? `${c.days} ${c.days === 1 ? 'day' : 'days'}` : ''], btn: Boolean(ns || pick || go), attrs: ns ? ` data-conv="${esc(ck)}" aria-expanded="${on}"` : pick ? '' : ' data-kgo', tree: [...pre, last ? 'l' : 't'], lead: `<span class="nd k3${on ? ' on' : ''}">${ns ? `<span class="cb">${ic('conv')}<span class="rbt" style="color:${t}">${ic('sub')}${ic('sub')}<i></i>${ic('sub')}</span></span>` : ic('conv')}</span>`, name: title, mark: logo(S, c.agent) + (ns ? `<span class="sc" style="color:${t}"><em>×${ns}</em></span>` : ''), side: lastOf(c), min: cm, hum: c.human, tok: c.tokens }));
       if (on && ns) out.push(...partRows(S, x, p, c, [...pre, last ? '' : 'v'], col));
     });
     if (wait) out.push(...tracks(`${pk}|cw`, 1, 'conv', col, pre));
-    if (rest) out.push(row(S, { c: col, cls: 'more', btn: true, attrs: ` data-more="${esc(kk('m', x.key, p.name))}"`, k: kk('m', x.key, p.name), tree: [...pre, 'l'], name: `+${rest.count.toLocaleString()} more`, min: rest.minutes, tok: rest.tokens }));
+    if (rest) out.push(row(S, { c: col, cls: 'more', btn: true, attrs: ` data-more="${esc(kk('m', x.key, p.name))}"`, k: kk('m', x.key, p.name), tree: [...pre, 'l'], name: `+${rest.count.toLocaleString()} more`, min: rest.minutes, hum: rest.human, tok: rest.tokens }));
     return out;
   }
 
   function personRows(S, x, force) {
     const col = colorOf(S, x), nm = nameOf(S, x), open = force || S.open.has(x.key), on = isLive(S, personAt(S, x)), lv = on ? labelOf(S, x) : null, xr = ratePerson(S, x), am = grow(S, kk('p', x.key), look(S, {}), x.minutes, [Math.min(1, xr[0]), xr[1]]);
-    const out = [row(S, { c: col, cls: 'ppl', k: kk('p', x.key), live: on, tip: tt(nm, [['Agents', hmm(am)], ['Human', hmm(x.human || 0)], ['Projects', x.projects], ['Conversations', x.convs], tokTip(x.tokens)]), btn: true, attrs: ` data-person="${esc(x.key)}"${S.mode === 'card' ? ` aria-expanded="${open}"` : ''}`, lead: '<span class="nd on k1"></span>', av: `<span class="pav" aria-hidden="true">${esc(nm.slice(0, 1).toUpperCase())}</span>`, go: S.mode === 'card' && S.o.onPerson ? { person: x.key } : null, name: nm, mark: open || !lv ? '' : nowc(`${leaf(lv.project ?? '')} › ${lv.title || 'Untitled'}`, (lv.n || 1) - 1), min: am, tok: x.tokens })];
+    const out = [row(S, { c: col, cls: 'ppl', k: kk('p', x.key), live: on, say: [`${x.projects} projects`, `${x.convs} conversations`], btn: true, attrs: ` data-person="${esc(x.key)}"${S.mode === 'card' ? ` aria-expanded="${open}"` : ''}`, lead: '<span class="nd on k1"></span>', av: `<span class="pav" aria-hidden="true">${esc(nm.slice(0, 1).toUpperCase())}</span>`, go: S.mode === 'card' && S.o.onPerson ? { person: x.key } : null, name: nm, mark: open || !lv ? '' : nowc(`${leaf(lv.project ?? '')} › ${lv.title || 'Untitled'}`, (lv.n || 1) - 1), min: am, hum: x.human || 0, tok: x.tokens })];
     if (!open) return out;
-    if ((x.human || 0) >= 1) out.push(row(S, { c: col, cls: 'part hum', k: kk('h', x.key), tip: tt('Human', [[nm, hmm(x.human)]]), tree: ['t'], lead: `<span class="nd">${ic('human')}</span>`, name: 'Human', min: x.human }));
     const q = { person: x.key }, { d, wait } = level(S, q);
     if (!d) return out.concat(tracks(`${kk('p', x.key)}|j`, x.projects, 'project', col, []));
     const ps = d.rows || [], rest = !wait && d.rest?.count ? d.rest : null;
     ps.forEach((p, j) => {
-      const last = j === ps.length - 1 && !rest && !wait, fk = kk('j', x.key, p.name), shut = S.shut.has(fk) && S.mode === 'card', pon = isLive(S, projectAt(S, x.key, p, d)), plv = pon ? p.live : null, jr = rateProj(S, x.key, p, d), pm = grow(S, fk, d, p.minutes, [jr[0] / Math.max(xr[0], jr[0], 1), jr[1]]);
-      out.push(row(S, { c: col, cls: 'project', k: fk, pick: pickOf(S, [p.name]), go: S.mode === 'card' && S.o.onPerson ? { person: x.key, project: p.name } : null, live: pon, tip: tt(p.name, [['Conversations', p.convs], ['Agent time', hmm(pm)], tokTip(p.tokens)]), btn: true, attrs: ` data-proj="${esc(fk)}"${S.mode === 'card' ? ` aria-expanded="${!shut}"` : ''}`, tree: [last ? 'l' : 't'], lead: `<span class="nd on k2">${ic('project')}</span>`, name: leaf(p.name), mark: shut && plv ? nowc(plv.title || 'Untitled', (plv.n || 1) - 1) : '', side: shut ? `×${p.convs ?? 0}` : '', min: pm, tok: p.tokens }));
-      if (!shut) out.push(...convRows(S, x, p, [last ? '' : 'v'], col, xr[0]));
+      const last = j === ps.length - 1 && !rest && !wait, fk = kk('j', x.key, p.name), shut = !S.unroll.has(fk), pon = isLive(S, projectAt(S, x.key, p, d)), plv = pon ? p.live : null, jr = rateProj(S, x.key, p, d), pm = grow(S, fk, d, p.minutes, [Math.min(1, jr[0]), jr[1]]);
+      out.push(row(S, { c: col, cls: 'project', k: fk, pick: pickOf(S, [p.name]), go: S.mode === 'card' && S.o.onPerson ? { person: x.key, project: p.name } : null, live: pon, say: [`${p.convs ?? 0} conversations`], btn: true, attrs: ` data-proj="${esc(fk)}" aria-expanded="${!shut}"`, tree: [last ? 'l' : 't'], lead: `<span class="nd${shut ? '' : ' on'} k2">${ic('project')}</span>`, name: leaf(p.name), mark: shut && plv ? nowc(plv.title || 'Untitled', (plv.n || 1) - 1) : '', side: shut ? `×${p.convs ?? 0}` : '', min: pm, hum: p.human, tok: p.tokens }));
+      if (!shut) out.push(...convRows(S, x, p, [last ? '' : 'v'], col));
     });
     if (wait) out.push(...tracks(`${kk('p', x.key)}|jw`, 1, 'project', col, []));
-    if (rest) out.push(row(S, { c: col, cls: 'more', btn: true, attrs: ` data-more="${esc(kk('m', x.key))}"`, k: kk('m', x.key), tree: ['l'], name: `+${rest.count.toLocaleString()} more`, min: rest.minutes, tok: rest.tokens }));
+    if (rest) out.push(row(S, { c: col, cls: 'more', btn: true, attrs: ` data-more="${esc(kk('m', x.key))}"`, k: kk('m', x.key), tree: ['l'], name: `+${rest.count.toLocaleString()} more`, min: rest.minutes, hum: rest.human, tok: rest.tokens }));
     return out;
   }
 
@@ -293,11 +291,12 @@
     const [, , keys, kind] = PRE[S.preset], mets = keys.map((k) => MET.find((m) => m[0] === k)), shown = mets.filter(([k]) => !S.hid.has(k) && sumOf(k) > 0);
     const top = Math.max(1, ...shown.map(([k]) => Math.max(...pts[k])));
     const tip = (id, html) => { S.tips.set(id, html); return ` data-tip="${id}"`; };
+    const nowI = Math.floor((Date.now() - start) / step), end = Math.max(0, Math.min(n - 1, nowI));
     const marks = shown.map(([k, , c], j) => {
       if (kind === 'line') {
         const mx = Math.max(...ln[k]) || 1, y = (v) => (86 - v / mx * 80).toFixed(1); let d = '', first = -1;
-        ln[k].forEach((v, i) => { if (k === 'x' && !v) return; d += first >= 0 ? `C${i - 0.5},${y(ln[k][i - 1])} ${i - 0.5},${y(v)} ${i},${y(v)}` : `M${i},${y(v)}`; if (first < 0) first = i; });
-        return `<g class="mg m-${k}"><path class="ar" d="${d}L${n - 1},100L${first},100Z" style="fill:${c}"/><path d="${d}" style="stroke:${c}"/></g>`;
+        ln[k].forEach((v, i) => { if ((k === 'x' && !v) || i > end) return; d += first >= 0 ? `C${i - 0.5},${y(ln[k][i - 1])} ${i - 0.5},${y(v)} ${i},${y(v)}` : `M${i},${y(v)}`; if (first < 0) first = i; });
+        return `<g class="mg m-${k}"><path class="ar" d="${d}L${end},100L${first},100Z" style="fill:${c}"/><path d="${d}" style="stroke:${c}"/></g>`;
       }
       return '';
     }).join('');
@@ -319,10 +318,11 @@
     const few = n <= 7, short = (k, v) => (k === 'a' || k === 'y' ? (v >= 60 ? `${(v / 60).toFixed(v >= 600 ? 0 : 1)}h` : v >= 1 ? `${Math.round(v)}m` : '') : v ? metVal(k, v) : '');
     const sw = ([k, l, c], v) => `<div class="row"><span><i style="background:${c}"></i>${l}</span><span>${v ? metVal(k, v) : '–'}</span></div>`;
     const hit = kind === 'line' ? pts.p.map((_, i) => `<span${tip(`h|${i}`, `<b>${esc(label(i))}</b>${shown.map((m) => sw(m, val[m[0]][i])).join('')}`)}></span>`).join('') : '';
-    const bars = kind === 'line' ? '' : `<div class="bx ${few ? 'few' : n <= 24 ? 'mid' : 'many'}">${pts.p.map((_, i) => `<div class="bd${i === n - 1 ? ' on' : ''}"${tip(`b|${i}`, `<b>${esc(label(i))}</b>${shown.map((m) => sw(m, pts[m[0]][i])).join('') || '<div class="row"><span>–</span></div>'}${netLine ? `<div class="row"><span><i style="background:var(--ink)"></i>Net so far</span><span>${sg(net[i])}</span></div>` : ''}`)}>${few ? `<p class="bn">${shown.map(([k], j) => (j ? `<small>${esc(short(k, pts[k][i]))}</small>` : `<b>${esc(short(k, pts[k][i]))}</b>`)).join('')}</p>` : ''}<div class="bp${kind === 'mirror' ? ' mr' : ''}">${shown.map(([k, , c]) => `<div>${pts[k][i] ? `<i class="m-${k}" style="--f:${(pts[k][i] / top).toFixed(3)};background:${c}"></i>` : ''}</div>`).join('')}</div>${few ? `<span class="bl">${esc(at(i).toLocaleDateString([], { weekday: 'short' }))}</span>` : ''}</div>`).join('')}${netLine}</div>`;
+    const bars = kind === 'line' ? '' : `<div class="bx ${few ? 'few' : n <= 24 ? 'mid' : 'many'}">${pts.p.map((_, i) => `<div class="bd${i === nowI ? ' on' : i > nowI ? ' fut' : ''}"${tip(`b|${i}`, `<b>${esc(label(i))}</b>${shown.map((m) => sw(m, pts[m[0]][i])).join('') || '<div class="row"><span>–</span></div>'}${netLine ? `<div class="row"><span><i style="background:var(--ink)"></i>Net so far</span><span>${sg(net[i])}</span></div>` : ''}`)}>${few ? `<p class="bn">${shown.map(([k], j) => (j ? `<small>${esc(short(k, pts[k][i]))}</small>` : `<b>${esc(short(k, pts[k][i]))}</b>`)).join('')}</p>` : ''}<div class="bp${kind === 'mirror' ? ' mr' : ''}">${shown.map(([k, , c]) => `<div>${pts[k][i] ? `<i class="m-${k}" style="--f:${(pts[k][i] / top).toFixed(3)};background:${c}"></i>` : ''}</div>`).join('')}</div>${few ? `<span class="bl">${esc(at(i).toLocaleDateString([], { weekday: 'short' }))}</span>` : ''}</div>`).join('')}${netLine}</div>`;
+    const np = (Date.now() - start) / step / (kind === 'line' ? Math.max(1, n - 1) : n), nowMark = hourly && np >= 0 && np <= 1 ? `<span class="nw" style="left:${(np * 100).toFixed(2)}%"></span>` : '';
     const tabs = Object.entries(PRE).map(([key, [l, icon]]) => `<button type="button" data-pre="${key}" aria-pressed="${key === S.preset}" aria-label="${l}"${tip(`pre|${key}`, `<b>${l}</b>`)}>${ic(icon)}${key === S.preset ? `<span>${l}</span>` : ''}</button>`).join('');
-    const chips = mets.map(([k, l, c]) => { const ok = ser?.[k] != null, v = ok ? sumOf(k) : 0, txt = v ? metVal(k, v) : '–'; return `<button type="button" class="lc${k === 'a' && live ? ' live' : ''}" data-met="${k}" aria-pressed="${!S.hid.has(k)}"${v ? '' : ' disabled'} aria-label="${l} ${txt}"${tip(`m|${k}`, tt(l, []))}><i style="background:${c}"></i><b data-n="${esc(txt)}">${digits(txt)}</b><span>${l}</span></button>`; }).join('');
-    return `<div class="wt-chart"><div class="lk"><div class="pt" role="group">${tabs}</div>${chips}</div><div class="lw">${kind === 'line' ? `<svg viewBox="0 0 ${n - 1} 100" preserveAspectRatio="none" aria-hidden="true">${marks}</svg>` : bars}${name ? `<span class="lpk">${ic(name.ic)}<span>${esc(name.text)}</span></span>` : ''}<div class="la"${kind !== 'line' && few ? ' hidden' : ''}>${ticks.map((t) => `<em${t.mo ? ' class="mo"' : ''} style="left:${t.left.toFixed(2)}%">${esc(t.text)}</em>`).join('')}</div>${kind === 'line' ? `<div class="lh">${hit}</div>` : ''}</div></div>`;
+    const chips = mets.map(([k, l, c]) => { const ok = ser?.[k] != null, v = ok ? sumOf(k) : 0, txt = v ? metVal(k, v) : '–', who = k === 'y' ? 'human' : k === 'a' ? 'sub' : ''; return `<button type="button" class="lc${k === 'a' && live ? ' live' : ''}${who ? ' lcw' : ''}" data-met="${k}" aria-pressed="${!S.hid.has(k)}"${v ? '' : ' disabled'} aria-label="${l} ${txt}"${tip(`m|${k}`, tt(l, []))}><i style="${who ? `color:${c}` : `background:${c}`}">${who ? ic(who) : ''}</i><b data-n="${esc(txt)}">${digits(txt)}</b><span>${l}</span></button>`; }).join('');
+    return `<div class="wt-chart"><div class="lk"><div class="pt" role="group">${tabs}</div>${chips}</div><div class="lw">${kind === 'line' ? `<svg viewBox="0 0 ${n - 1} 100" preserveAspectRatio="none" aria-hidden="true">${marks}</svg>` : bars}${nowMark}${name ? `<span class="lpk">${ic(name.ic)}<span>${esc(name.text)}</span></span>` : ''}<div class="la"${kind !== 'line' && few ? ' hidden' : ''}>${ticks.map((t) => `<em${t.mo ? ' class="mo"' : ''} style="left:${t.left.toFixed(2)}%">${esc(t.text)}</em>`).join('')}</div>${kind === 'line' ? `<div class="lh">${hit}</div>` : ''}</div></div>`;
   }
 
   function stick(S, fresh) {
@@ -355,10 +355,21 @@
     if (S.box && !S.box.querySelector(':scope > button.row[tabindex="0"]')) { const f = S.box.querySelector(':scope > button.row.picked') || S.box.querySelector(':scope > button.row'); if (f) f.tabIndex = 0; }
     watchLive(S);
     tipAt();
+    canScroll(S);
     drawnAt(S);
     if (S.dirty && ![...S.cache.values(), ...S.side.values()].some((e) => e.p)) save(S);
     clearTimeout(S.exp);
     if (S.next < Infinity) S.exp = setTimeout(() => { S.tick = true; paint(S); S.tick = false; }, Math.max(0, S.next - Date.now()) + 1);
+  }
+
+  function canScroll(S) {
+    if (S.fitF || !S.box) return;
+    S.fitF = requestAnimationFrame(() => {
+      S.fitF = 0;
+      const b = S.box; if (!b || !S.alive) return;
+      if (!S.fitRO || S.fitBox !== b) { S.fitRO?.disconnect(); S.fitBox = b; S.fitRO = new ResizeObserver(() => canScroll(S)); S.fitRO.observe(b); }
+      b.classList.toggle('can', b.scrollHeight > b.clientHeight + 1);
+    });
   }
 
   const DRAWN = new Set();
@@ -633,11 +644,12 @@
       const on = S.pickKey === pk.dataset.pick, a = JSON.parse(pk.dataset.pick), ck = pk.dataset.conv;
       S.pick = on ? null : { project: a[0], session: a[1], sub: a[2] }; S.pickKey = on ? null : pk.dataset.pick;
       if (ck) on ? S.conv.delete(ck) : S.conv.add(ck);
+      if (pk.dataset.proj) on ? S.unroll.delete(pk.dataset.proj) : S.unroll.add(pk.dataset.proj);
       paint(S); return;
     }
     if (S.mode === 'person' && t.closest('[data-person]')) { S.pick = null; S.pickKey = null; paint(S); return; }
     const pj = t.closest('[data-proj]'), q = t.closest('[data-person]'), c = t.closest('[data-conv]');
-    if (pj) { const k = pj.dataset.proj; S.shut.has(k) ? S.shut.delete(k) : S.shut.add(k); }
+    if (pj) { const k = pj.dataset.proj; S.unroll.has(k) ? S.unroll.delete(k) : S.unroll.add(k); }
     else if (q) { const k = q.dataset.person; S.open.has(k) ? S.open.delete(k) : S.open.add(k); }
     else if (c) { const k = c.dataset.conv; S.conv.has(k) ? S.conv.delete(k) : S.conv.add(k); }
     else return;
@@ -668,9 +680,9 @@
   }
 
   function make(el, o, mode) {
-    const S = { el, o, mode, range: rkey(o.range), cache: new Map(), side: new Map(), open: new Set(o.open || []), shut: new Set(), conv: new Set(), all: new Set(), tips: new Map(), html: new Map(), groups: new Map(), timers: new Set(), seen: new Set(), pick: null, pickKey: null, preset: 'time', hid: new Set(), seq: 0, alive: true, run: false, tick: false, batch: false, atOf: new WeakMap(), grow: new Map(), fp: new Map(), fs: new Map(), fu: new Map(), asked: new Set(), any: 0, fed: false, next: Infinity, exp: 0, owed: false, old: new WeakSet(), dirty: false, fresh: 0 };
+    const S = { el, o, mode, range: rkey(o.range), cache: new Map(), side: new Map(), open: new Set(o.open || []), unroll: new Set(), conv: new Set(), all: new Set(), tips: new Map(), html: new Map(), groups: new Map(), timers: new Set(), seen: new Set(), pick: null, pickKey: null, preset: 'time', hid: new Set(), seq: 0, alive: true, run: false, tick: false, batch: false, atOf: new WeakMap(), grow: new Map(), fp: new Map(), fs: new Map(), fu: new Map(), asked: new Set(), any: 0, fed: false, next: Infinity, exp: 0, owed: false, old: new WeakSet(), dirty: false, fresh: 0 };
     if (mode === 'person' && o.pick?.project != null) {
-      S.all.add(kk('m', o.person)); if (o.pick.session != null) S.all.add(kk('m', o.person, o.pick.project));
+      S.all.add(kk('m', o.person)); S.unroll.add(kk('j', o.person, o.pick.project)); if (o.pick.session != null) S.all.add(kk('m', o.person, o.pick.project));
       if (o.pick.sub != null) { S.all.add(kk('m', o.person, o.pick.project, o.pick.session)); S.conv.add(kk('c', o.person, o.pick.project, o.pick.session)); }
       S.pick = { project: o.pick.project, session: o.pick.session, sub: o.pick.sub }; S.pickKey = JSON.stringify(o.pick.sub != null ? [o.pick.project, o.pick.session, o.pick.sub] : o.pick.session != null ? [o.pick.project, o.pick.session] : [o.pick.project]); S.seek = S.pickKey;
       const stop = () => { S.seek = null; };
@@ -705,7 +717,7 @@
         for (const t of S.timers) clearTimeout(t);
         clearTimeout(S.exp);
         if (typeof unLive === 'function') unLive();
-        S.io.disconnect(); S.ro?.disconnect();
+        S.io.disconnect(); S.ro?.disconnect(); S.fitRO?.disconnect(); cancelAnimationFrame(S.fitF);
         if (typeof un === 'function') un();
         el.removeEventListener('click', S.onClick); el.removeEventListener('animationend', S.onEnd); el.removeEventListener('keydown', S.onKey); el.removeEventListener('focusin', S.onFocus);
         TIP.all.delete(S);

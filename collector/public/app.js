@@ -5,9 +5,10 @@ const SOLO = document.body.classList.contains('personal');
 const HOUR = 3600_000, DAY = 24 * HOUR;
 const state = { range: '7d' };
 try { Object.assign(state, JSON.parse(localStorage.getItem('cu2') || '{}')); } catch {}
-if (state.range === 'today') state.range = '7d';
+const EMBED = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).has('embed');
+if (state.range === 'today' || EMBED) state.range = '7d';
 delete state.user; delete state.tab; delete state.zoom; delete state.fit;
-const save = () => { try { localStorage.setItem('cu2', JSON.stringify(state)); } catch {} };
+const save = () => { if (EMBED) return; try { localStorage.setItem('cu2', JSON.stringify(state)); } catch {} };
 let D = null;
 const SKIP_PART = { plugins: 'features' };
 const layout = Layout.mount('team', $('#grid'), { before: $('#learn-btn'), load: Layout.account.load, save: Layout.account.save,
@@ -300,7 +301,7 @@ function slide(el, move) {
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (x._slide !== from) return;
       x.style.transform = x._slide = '';
-      x.animate([{ transform: from }, { transform: 'none' }], { id: 'slide', duration: 450, easing: 'cubic-bezier(.3, .7, .2, 1)' });
+      x.animate([{ transform: from }, { transform: 'none' }], { id: 'slide', duration: EMBED ? 180 : 450, easing: 'cubic-bezier(.3, .7, .2, 1)' });
     }));
   }
 }
@@ -491,8 +492,8 @@ async function renderMap(list) {
     Object.assign(prev.style, { position: 'absolute', inset: '0', transformOrigin: '0 0' });
     el.insertAdjacentHTML('beforeend', s + '</svg>');
     const next = el.lastElementChild, ease = 'cubic-bezier(.3, .7, .2, 1)';
-    prev.animate([{ transform: 'none', opacity: 1 }, { transform: `translate(${tx}px, ${ty}px) scale(${k})`, opacity: 0 }], { duration: 700, easing: ease, fill: 'forwards' }).onfinish = () => prev.remove();
-    next.animate([{ opacity: 0, transform: `scale(${(1 / k).toFixed(3)})`, transformOrigin: '50% 50%' }, { opacity: 1, transform: 'none', transformOrigin: '50% 50%' }], { duration: 700, easing: ease });
+    prev.animate([{ transform: 'none', opacity: 1 }, { transform: `translate(${tx}px, ${ty}px) scale(${k})`, opacity: 0 }], { duration: EMBED ? 280 : 700, easing: ease, fill: 'forwards' }).onfinish = () => prev.remove();
+    next.animate([{ opacity: 0, transform: `scale(${(1 / k).toFixed(3)})`, transformOrigin: '50% 50%' }, { opacity: 1, transform: 'none', transformOrigin: '50% 50%' }], { duration: EMBED ? 280 : 700, easing: ease });
   } else el.innerHTML = s + '</svg>';
   for (const pin of el.querySelectorAll('.pin')) {
     const cur = () => el._list.find((x) => x.user_key === pin.dataset.u) || list.find((x) => x.user_key === pin.dataset.u);
@@ -598,7 +599,7 @@ function fetchView(r, { prefetch = false, beat = null } = {}) {
   if (!prefetch) { if (viewCtl && viewCtl.range !== k) viewCtl.abort(); viewCtl = new AbortController(); viewCtl.range = k; signal = viewCtl.signal; }
   const opt = { signal, ...(prefetch ? { headers: { 'x-puddle-prefetch': '1' } } : {}) };
   const get = (u) => fetch(api(u), opt).then((x) => { if (x.headers.get('x-puddle-stale')) both.stale = true; if (!prefetch && gone(x.status)) return new Promise(() => {}); return x.ok ? x.json() : Promise.reject(new Error(`view ${x.status}`)); });
-  const b = get('/api/board?' + bq), t = state.demo ? Promise.all([get('/api/team?' + tq), get('/api/cards/lines?' + tq).catch(() => null)]).then(([x, l]) => (l?.codeLines ? { ...x, codeLines: l.codeLines } : x)) : PuddleCards.load(get, PuddleCards.TEAM, tq, prefetch ? null : { live: () => viewCtl?.signal === signal && PuddleWhen.key(state.range) === k, got: (rs) => lateCard(Object.assign(merged, PuddleCards.merge(rs))) }).then((rs) => (merged = PuddleCards.merge(rs))), both = Object.assign(Promise.all([b, t]), { team: t, boardIn: false, stale: false });
+  const b = get('/api/board?' + bq), t = PuddleCards.load(get, PuddleCards.TEAM, tq, prefetch ? null : { live: () => viewCtl?.signal === signal && PuddleWhen.key(state.range) === k, got: (rs) => lateCard(Object.assign(merged, PuddleCards.merge(rs))) }).then((rs) => (merged = PuddleCards.merge(rs))), both = Object.assign(Promise.all([b, t]), { team: t, boardIn: false, stale: false });
   b.then(() => { both.boardIn = true; }, () => {});
   return both;
 }
@@ -628,7 +629,7 @@ function remember(key, v) {
 }
 function recall(key) { try { const v = JSON.parse(sessionStorage.getItem(key) || 'null'); return v && Date.now() - v.at < 30 * 60_000 ? v : null; } catch { return null; } }
 const BUDGET = 1, FEED_SHARE = 0.2, CHANGE_GAP = 60_000, PRESENCE_LAG = 5_000, MAX_BEAT = 300_000;
-const loadReqs = () => 1 + (state.demo ? 2 : globalThis.PuddleCards?.TEAM.length || 1) + (state.demo || !TEAM ? 0 : 1) + (work ? 1 : 0);
+const loadReqs = () => 1 + (globalThis.PuddleCards?.TEAM.length || 1) + (state.demo || !TEAM ? 0 : 1) + (work ? 1 : 0);
 const beatMs = () => Math.min(MAX_BEAT, Math.ceil(loadReqs() / (BUDGET * (1 - FEED_SHARE))) * 60_000);
 let beatTimer = 0, nextBeat = null;
 function schedule() {
@@ -723,7 +724,7 @@ function renderTeamCards() {
     for (const c of n.classList) sec.classList.add(c);
     sec.dataset.sz = n.dataset.sz; sec.dataset.learn = `card:${id}`;
     if (n.dataset.none) sec.dataset.none = '1'; else delete sec.dataset.none;
-    const ctl = [...sec.children].filter((c) => c.classList.contains('lay-ctl'));
+    const ctl = [...sec.children].filter((c) => c.classList.contains('lay-ctl') || c.classList.contains('lay-h'));
     sec.replaceChildren(...n.childNodes, ...ctl);
     if (!n.dataset.none) try { T[id].draw(sec, ctx, { hover }); } catch (e) { console.error(e); }
     reveal(sec);

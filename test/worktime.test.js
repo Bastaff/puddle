@@ -60,9 +60,11 @@ test('a 40-minute gap before the next prompt: 5 minutes without presence, the mi
   assert.equal(t.you, 5 + 5);
   assert.equal(t.agent, 6);
   const away = run({ a: { ev } }, minutes(-30, 50, (m) => m < 0 || (m >= 41 && m < 45)));
-  assert.equal(away.you, 30 + 4, 'at the keyboard for the last 4 minutes only (and the 30 before the first prompt)');
+  assert.equal(away.you, 5 + 4, 'at the keyboard for the last 4 minutes only (and 5 before the first prompt)');
   const there = run({ a: { ev } }, minutes(-30, 50));
-  assert.equal(there.you, 30 + 30, 'at most 30 minutes before an action');
+  assert.equal(there.you, 5 + 5, 'a first prompt, or one after more than 30 minutes without an answer: at most 5 minutes before it');
+  const mid = run({ a: { ev: [prompt(0), ...busy(1, 5), prompt(30), step(31)] } }, minutes(-30, 40));
+  assert.equal(mid.you, 5 + 25, 'inside a conversation: every minute at the keyboard since the last answer, up to 30');
 });
 
 test('a long gap inside an answer: a step without its own duration counts at most 5 minutes', () => {
@@ -134,7 +136,7 @@ test('automatic turns are not the person: notifications, teammates and scripts a
 test('a prompt queued while the agent works counts from when it was sent; an interrupt is an action', () => {
   const ev = [prompt(0), ...busy(1, 10), { name: 'user_prompt', ts: at(12), queued: 4 * M }, step(13)];
   const t = run({ a: { ev } }, minutes(-10, 20));
-  assert.equal(t.you, 10 + 0, 'sent at minute 8, while the agent was still answering');
+  assert.equal(t.you, 5 + 0, 'sent at minute 8, while the agent was still answering');
   const stop = run({ a: { ev: [prompt(0), ...busy(1, 10), { name: 'interrupt', ts: at(14) }] } });
   assert.equal(stop.you, 5 + 4);
 });

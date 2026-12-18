@@ -56,7 +56,7 @@
 .wtree .conv .rb { height: 1.5rem; }
 .wtree .conv .rb i { background: color-mix(in srgb, var(--c) 22%, transparent); }
 .wtree button.conv { cursor: pointer; }
-.wtree .ppl .rb, .wtree .project .rb, .wtree .conv .rb, .wtree .hum .rb { background: color-mix(in srgb, var(--c) 9%, transparent); }
+.wtree .ppl .rb, .wtree .project .rb, .wtree .conv .rb { background: color-mix(in srgb, var(--c) 9%, transparent); }
 .wtree button.ppl:hover .rb, .wtree button.project:hover .rb, .wtree button.conv:hover .rb { background: color-mix(in srgb, var(--c) 17%, transparent); }
 .wtree .nowc { position: relative; flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.75rem; font-weight: 700; color: color-mix(in srgb, var(--c) 62%, var(--ink)); }
 .wtree .nowc > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -86,11 +86,11 @@
 .wtree .dcard .dbk { background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); }
 .wtree .rb { padding: 0 1rem; border-radius: calc(0.375rem * var(--sq, 1)); }
 .wtree .row, .wtree .row.sub, .wtree .row.part { min-height: 2.5rem; font-size: 0.85rem; }
-.wtree .row .rb, .wtree .row.sub .rb, .wtree .row.part .rb, .wtree .hum .rb, .wtree .conv .rb { height: 2.375rem; }
+.wtree .row .rb, .wtree .row.sub .rb, .wtree .row.part .rb, .wtree .conv .rb { height: 2.375rem; }
 .wtree .ppl .nm { font-weight: 800; } .wtree .rb > b { font-weight: 900; }
 .wtree .row { --f: 40%; --e: 7%; }
 .wtree .ppl { --f: 55%; --e: 11%; }
-.wtree .project, .wtree .row[data-k^="h|"] { --f: 45%; --e: 9%; }
+.wtree .project { --f: 45%; --e: 9%; }
 .wtree .conv { --f: 35%; --e: 7%; }
 .wtree .part, .wtree .sub { --f: 25%; --e: 5%; }
 .wtree .row.row.sub { min-height: 1.875rem; }
@@ -194,7 +194,6 @@
 .wtree .pt .ico { width: 0.875rem; height: 0.875rem; color: inherit; stroke-width: 0.4; }
 .wtree .dcard { position: sticky; top: var(--wt-top, 0px); z-index: 5; transition: border-radius 0.15s; }
 .wtree .dcard.stuck { border-top-left-radius: 0; border-top-right-radius: 0; box-shadow: 0 0.375rem 1rem rgba(0, 0, 0, 0.08); }
-.wtree .lc.live b { color: var(--s2); }
 .wtree .lc i { width: 0.625rem; height: 0.1875rem; border-radius: 0.125rem; }
 .wtree .lc b { font-weight: 900; color: var(--ink); font-variant-numeric: tabular-nums; }
 .wtree .lc[aria-pressed="false"] { opacity: 0.45; } .wtree .lc[aria-pressed="false"] i { background: var(--muted) !important; }
@@ -213,8 +212,7 @@
 .wtree .la { pointer-events: none; }
 .wtree .la em[style^="left:0.00"] { padding-left: 0.75rem; }
 .wtree .la em { position: absolute; top: 0; white-space: nowrap; padding-left: 0.25rem; font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase; pointer-events: none; font-style: normal; font-size: 0.6875rem; color: var(--muted); }
-.wtree .rb > i, .wt-tools .tl > i { right: auto; width: 100%; min-width: 0; transform: translateX(max(calc((var(--w, 0) - 1) * 100%), calc(0.1875rem - 100%))); transition: transform 0.6s cubic-bezier(.2,.8,.2,1); }
-.wtree .live > .rb > b { color: var(--s2); }
+.wtree .rb > i, .wt-tools .tl > i { right: auto; width: var(--wt-w, 100%); min-width: 0; transform: translateX(max(calc((var(--w, 0) - 1) * 100%), calc(0.1875rem - 100%))); transition: transform 0.6s cubic-bezier(.2,.8,.2,1); }
 .wtree .live > .rb > b::before { content: ""; position: relative; z-index: 1; display: inline-block; width: 0.4375rem; height: 0.4375rem; margin-right: 0.4375rem; border-radius: 50%; background: var(--s2); vertical-align: 0.0625rem; }
 .wtree .live > .rb > b::after { content: ""; position: absolute; left: var(--pl, 0px); top: 50%; width: 0.4375rem; height: 0.4375rem; margin-top: -0.21875rem; border-radius: 50%; background: color-mix(in srgb, var(--s2) 65%, transparent); opacity: 0; pointer-events: none; }
 .wtree.run .live.vis > .rb > b::after { animation: wt-ring 1.6s cubic-bezier(.2,.6,.3,1) var(--t2, 0s) infinite; }
@@ -228,6 +226,8 @@
 .wtree .dg { display: inline-block; overflow: hidden; vertical-align: bottom; white-space: pre; }
 .wtree .dg > span { display: block; position: relative; }
 .wtree .dg.roll > span { animation: wt-roll 0.55s cubic-bezier(.2,.8,.2,1); }
+html.embed .wtree .dg.roll > span, html.embed .wtree .tbs .ico { animation-duration: 0.22s; }
+html.embed .wtree .bp i, html.embed .wtree .rb > i, html.embed .wt-tools .tl > i { transition-duration: 0.25s; }
 .wtree .dg.roll > span::before { content: attr(data-o); position: absolute; left: 0; bottom: 100%; }
 @keyframes wt-roll { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) { .wtree .conv.live > .rb > i::after, .wtree .live > .rb > b::after, .wtree .lvn::after, .wtree .dg.roll > span, .wtree .tbs, .wt-tools .tl.hit::after { animation: none; } .wtree .rb > i { transition: none; } }
@@ -248,11 +248,6 @@
 .wtree .rb .nm { flex: 0 1 auto; }
 .wtree .rb small { margin-right: auto; }
 .wtree .part { min-height: 1.5rem; }
-.wtree .hum { --hw: 0.1875rem; --hc: var(--c); font-size: 0.875rem; }
-.wtree .hum .rb { height: 1.5rem; }
-.wtree .hum .rb i { background: var(--c); }
-.wtree .hum .nm { font-weight: 800; color: var(--ink); }
-.wtree .hum .ico { width: 1.0625rem; height: 1.0625rem; }
 .wtree .sub { --hs: dashed; min-height: 1.25rem; font-size: 0.75rem; }
 .wtree .sub .rb { height: 1.125rem; background: none; box-shadow: inset 0 0 0 0.0625rem var(--grid); }
 .wtree .sub .rb i { background: color-mix(in srgb, var(--c) 25%, transparent); }
@@ -267,19 +262,20 @@
 .wtree .rb .nowc { flex-shrink: 1000; }
 .wt-card > .tree { container: wtt / inline-size; }
 @container wtt (max-width: 26rem) { .wtree .rb small, .wtree .rb .sc { display: none; } .wtree .rb small + b { margin-left: auto; } }
-@container wtt (max-width: 26rem) {
-  .wtree .row > .rb:has(> .nowc) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-rows: auto auto; align-content: center; column-gap: 0.375rem; row-gap: 0.125rem; height: 3.375rem; }
-  .wtree .row > .rb:has(> .nowc):has(> .pav) { grid-template-columns: auto auto minmax(0, 1fr) auto auto; }
+@container wtt (max-width: 34rem) {
+  .wtree .row > .rb:has(> .nowc) { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; grid-template-rows: auto auto; grid-template-areas: "nm ts tk b" "lv lv lv lv"; align-content: center; column-gap: 0.375rem; row-gap: 0.125rem; height: 3.375rem; }
+  .wtree .row > .rb:has(> .nowc):has(> .pav) { grid-template-columns: auto minmax(0, 1fr) auto auto auto; grid-template-areas: "av nm ts tk b" "av lv lv lv lv"; }
+  .wtree .row:has(> .rb > .nowc) { min-height: 3.5rem; }
   .wtree .row.row.row > .rb:has(> .nowc) > .ts { width: 100%; max-width: var(--slot); justify-self: end; }
-  .wtree .rb:has(> .nowc) > .pav { grid-column: 1; grid-row: 1 / 3; align-self: center; }
-  .wtree .rb:has(> .nowc) > .nm { grid-column: -5; grid-row: 1; line-height: 1.15; }
-  .wtree .rb:has(> .nowc) > .nowc { grid-column: -5 / -1; grid-row: 2; justify-self: start; max-width: 100%; line-height: 1.15; }
-  .wtree .rb:has(> .nowc) > .ts { grid-column: -4; grid-row: 1 / 3; margin-left: 0; }
-  .wtree .rb:has(> .nowc) > .tk { grid-column: -3; grid-row: 1 / 3; align-self: center; }
-  .wtree .rb:has(> .nowc) > b { grid-column: -2; grid-row: 1 / 3; align-self: center; margin-left: 0; }
-  .wtree .rb > .ts, .wtree .rb > .tk, .wtree .rb > b { transition: transform 0.15s ease-out; }
-  .wtree .rb:has(> .nowc) > .ts, .wtree .rb:has(> .nowc) > .tk, .wtree .rb:has(> .nowc) > b { transform: translateY(-0.49375rem); }
+  .wtree .rb:has(> .nowc) > .pav { grid-area: av; align-self: center; }
+  .wtree .rb:has(> .nowc) > .nm { grid-area: nm; line-height: 1.15; }
+  .wtree .rb:has(> .nowc) > .nowc { grid-area: lv; justify-self: start; max-width: 100%; line-height: 1.15; }
+  .wtree .rb:has(> .nowc) > .ts { grid-area: ts; margin-left: 0; }
+  .wtree .rb:has(> .nowc) > .tk { grid-area: tk; align-self: center; }
+  .wtree .rb:has(> .nowc) > b { grid-area: b; align-self: center; margin-left: 0; }
+  .wtree .rb:has(> .nowc) > small { display: none; }
 }
+@container wtt (max-width: 40rem) { .wtree .row.ppl > .rb > .tk { display: none; } }
 @container wtt (max-width: 18rem) { .wtree .rb .lg { display: none; } .wtree .tr span:nth-child(n+2), .wtree .nd:not(.k1) { width: 1rem; } .wtree .row { --slot: 2.75rem; } }
 @container wtt (max-width: 14rem) { .wtree .row { --slot: 0px; } .wtree .tbs { display: none; } }
 .wtree .lc { container: wtl / inline-size; }
@@ -327,3 +323,33 @@
 .wtree .live > .rb > b::after { position: relative; left: auto; top: auto; flex: none; order: -1; margin: 0 -0.4375rem 0 0; }
 @container wtr (max-width: 12.5rem) { .wtree .rb > .tk { display: none; } .wtree .rb > b { min-width: 0; } }
 @container wtr (max-width: 13.75rem) { .wtree .row.ppl > .rb > .tk, .wtree .row.conv > .rb > .tk, .wtree .row.sub > .rb > .tk { display: none; } .wtree .row.ppl > .rb > b, .wtree .row.conv > .rb > b, .wtree .row.sub > .rb > b { min-width: 0; } }
+@property --wt-w { syntax: '<length>'; inherits: true; initial-value: 0px; }
+.wtree .tree > * { --wt-w: 100cqi; }
+.wtree .row { --tkw: 3.75rem; }
+.wtree .row > .rb > b { display: grid; justify-items: end; align-content: center; row-gap: 0.0625rem; min-width: 3.5rem; line-height: 1.05; }
+.wtree .rb > b > span { display: inline-flex; align-items: center; }
+.wtree .rb > b .ico, .wtree .lc.lcw i .ico { width: 0.8125rem; height: 0.8125rem; color: var(--s1); stroke: none; opacity: 1; }
+.wtree .rb > b .ico { margin-right: 0.25rem; }
+.wtree .rb > b > .hm { font-size: 0.6875rem; font-weight: 800; color: color-mix(in srgb, var(--ink) 60%, transparent); }
+.wtree .rb > b > .hm .ico { width: 0.6875rem; height: 0.6875rem; color: var(--you); }
+.wtree .lc.lcw i { display: grid; place-items: center; width: auto; height: auto; }
+.wtree .lc.lcw i .ico { color: inherit; }
+.wtree .live > .rb > b { padding-left: 0.625rem; }
+.wtree .live > .rb > b::before, .wtree .live > .rb > b::after { position: absolute; left: 0; top: calc(50% - 0.21875rem); margin: 0; }
+@container wtt (max-width: 30rem) { .wtree .row.conv > .rb > .tk, .wtree .row.sub > .rb > .tk, .wtree .row.conv > .rb > small { display: none; } }
+.wtree .row.live.ppl[aria-expanded="false"] > .rb > .ts { width: clamp(0px, 100cqi - 30rem, var(--slot)); }
+.wtree .bd.fut .bp { visibility: hidden; }
+.wtree .lw > .nw { position: absolute; top: 0; bottom: 1.375rem; width: 0; border-left: 0.125rem solid var(--s2); pointer-events: none; z-index: 1; }
+@container wtt (max-width: 22rem) {
+  .wtree .row.row.ppl { min-height: 0; padding: 0.0625rem 0; }
+  .wtree .row.row.ppl > .rb { display: grid; height: auto; padding: 0.3125rem 0.5rem; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: none; grid-template-areas: "av nm b"; align-content: center; column-gap: 0.375rem; row-gap: 0.1875rem; }
+  .wtree .row.row.ppl > .rb:has(> .nowc) { grid-template-areas: "av nm b" ". lv lv"; row-gap: 0.375rem; }
+  .wtree .row.row.ppl.live > .rb:has(> .nowc) > b { padding-left: 0; }
+  .wtree .row.row.ppl.live > .rb:has(> .nowc) > b::before, .wtree .row.row.ppl.live > .rb:has(> .nowc) > b::after { display: none; }
+  .wtree .row.row.ppl.live > .rb > .nowc::before { content: ""; flex: none; width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--s2); }
+  .wtree .row.row.ppl > .rb > .pav { grid-area: av; align-self: center; margin-left: 0; }
+  .wtree .row.row.ppl > .rb > .nm { grid-area: nm; }
+  .wtree .row.row.ppl > .rb > b { grid-area: b; justify-self: end; margin-left: 0; }
+  .wtree .row.row.ppl > .rb > .nowc { grid-area: lv; justify-self: start; max-width: 100%; }
+  .wtree .row.row.ppl > .rb > .ts, .wtree .row.row.ppl > .rb > .tk { display: none; }
+}

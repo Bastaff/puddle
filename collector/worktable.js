@@ -1,8 +1,8 @@
-import { sessionSegments, quarterSpread, resolveHuman, presenceIntervals, workEventCols, toWorkEvent, WORK_NAMES, WINDOW, RUN_GAP } from './worktime.js';
+import { sessionSegments, quarterSpread, resolveHuman, attributeHuman, presenceIntervals, workEventCols, toWorkEvent, WORK_NAMES, WINDOW, RUN_GAP } from './worktime.js';
 import { isRun } from './agents.js';
 
 export const WORK_VERSION = 4;
-const QUARTERS = `workq${WORK_VERSION}`;
+export const QUARTERS = `workq${WORK_VERSION}.2`;
 const NAMES = WORK_NAMES.map((n) => `'${n}'`).join(', ');
 
 export async function presenceOf(S, user, from, to) {
@@ -52,9 +52,37 @@ export async function refreshQuarters(S, sid, user, from, upto) {
 }
 
 export async function userQuarters(S, user, lo, hi) {
-  const all = resolveHuman(await segRows(S, `user_key = ? AND end_ts > ? AND start_ts < ?`, [user, lo, hi]), await presenceOf(S, user, lo - WINDOW, hi));
+  const all = attributeHuman(resolveHuman(await segRows(S, `user_key = ? AND end_ts > ? AND start_ts < ?`, [user, lo, hi]), await presenceOf(S, user, lo - WINDOW, hi)));
   await S.run(`DELETE FROM work_qu WHERE user_key = ? AND q >= ? AND q < ?`, [user, lo, hi]);
   await putRows(S, 'work_qu', ['user_key', 'q', 'you', 'agent', 'overlap', 'agent_hours', 'peak'], [...quarterSpread(all, { from: lo, to: hi })].map(([q, o]) => ({ user_key: user, q, you: o.you, agent: o.agent, overlap: o.both, agent_hours: o.agentHours, peak: o.peak })));
+  await humanQuarters(S, user, all, lo, hi);
+}
+
+async function humanQuarters(S, user, segs, lo, hi) {
+  const want = new Map();
+  for (const g of segs) if (g.session != null) want.set(g.session, null);
+  const sids = [...want.keys()];
+  if (!sids.length) return;
+  for (const sid of sids) want.set(sid, new Map([...quarterSpread(segs.filter((g) => g.session === sid && g.kind === 'you'), { from: lo, to: hi })].map(([q, o]) => [q, o.you])));
+  const have = [];
+  for (let i = 0; i < sids.length; i += 300) {
+    const part = sids.slice(i, i + 300);
+    have.push(...await S.all(`SELECT session_id, user_key, q, you, agent, last FROM work_q WHERE session_id IN (${part.map(() => '?').join(', ')}) AND q >= ? AND q < ?`, [...part, lo, hi]));
+  }
+  const rows = new Map(have.map((r) => [`${r.session_id}|${Number(r.q)}`, { ...r, q: Number(r.q) }]));
+  for (const [sid, qs] of want) for (const [q, you] of qs) if (you > 0 && !rows.has(`${sid}|${q}`)) rows.set(`${sid}|${q}`, { session_id: sid, user_key: user, q, you: 0, agent: 0, last: null, fresh: true });
+  const changed = [];
+  for (const r of rows.values()) {
+    const you = want.get(r.session_id)?.get(r.q) || 0;
+    if (r.fresh || Math.abs((Number(r.you) || 0) - you) > 1e-9) changed.push({ ...r, you });
+  }
+  if (!changed.length) return;
+  const by = new Map(); for (const r of changed) (by.get(r.session_id) || by.set(r.session_id, []).get(r.session_id)).push(r.q);
+  for (const [sid, qs] of by) for (let i = 0; i < qs.length; i += 300) {
+    const part = qs.slice(i, i + 300);
+    await S.run(`DELETE FROM work_q WHERE session_id = ? AND q IN (${part.map(() => '?').join(', ')})`, [sid, ...part]);
+  }
+  await putRows(S, 'work_q', ['session_id', 'user_key', 'q', 'you', 'agent', 'last'], changed);
 }
 
 export async function presenceChanged(S, user, from, to) {
@@ -70,18 +98,19 @@ export async function fillQuarters(S, { most = 20 } = {}) {
   if (st === 'done') return true;
   const put = (v) => S.run(`INSERT INTO rollup_state (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v`, [QUARTERS, v]);
   const after = st.startsWith('at:') ? st.slice(3) : null;
-  if (after == null) { await S.run(`DELETE FROM work_q`); await S.run(`DELETE FROM work_qu`); await put('at:'); }
+  if (after == null) await put('at:');
   const users = await S.all(`SELECT DISTINCT user_key FROM work_seg WHERE user_key IS NOT NULL AND user_key > ? ORDER BY user_key LIMIT ?`, [after || '', most]);
   for (const { user_key: u } of users) {
     const raw = await segRows(S, 'user_key = ?', [u]);
-    const segs = resolveHuman(raw, raw.length ? await presenceOf(S, u, Math.min(...raw.map((g) => g.a)) - WINDOW, Math.max(...raw.map((g) => g.b)) + Q) : null);
+    const segs = attributeHuman(resolveHuman(raw, raw.length ? await presenceOf(S, u, lowest(raw, (g) => g.a) - WINDOW, highest(raw, (g) => g.b) + Q) : null));
     const by = new Map(); for (const g of segs) (by.get(g.session) || by.set(g.session, []).get(g.session)).push(g);
     const rows = [];
     for (const [sid, list] of by) {
       const last = new Map(); for (const g of list) for (let q = Math.floor(g.a / Q) * Q; q < g.b; q += Q) last.set(q, Math.max(last.get(q) || 0, Math.min(g.b, q + Q)));
       for (const [q, o] of quarterSpread(list)) rows.push({ session_id: sid, user_key: u, q, you: o.you, agent: o.agent, last: last.get(q) ?? null });
     }
-    await S.run(`DELETE FROM work_q WHERE user_key = ?`, [u]);
+    const sids = [...by.keys()];
+    for (let i = 0; i < sids.length; i += 300) { const part = sids.slice(i, i + 300); await S.run(`DELETE FROM work_q WHERE session_id IN (${part.map(() => '?').join(', ')})`, part); }
     await putRows(S, 'work_q', ['session_id', 'user_key', 'q', 'you', 'agent', 'last'], rows);
     await S.run(`DELETE FROM work_qu WHERE user_key = ?`, [u]);
     await putRows(S, 'work_qu', ['user_key', 'q', 'you', 'agent', 'overlap', 'agent_hours', 'peak'], [...quarterSpread(segs)].map(([q, o]) => ({ user_key: u, q, you: o.you, agent: o.agent, overlap: o.both, agent_hours: o.agentHours, peak: o.peak })));

@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { openDb } from './db.js';
 import { makeQueries } from './queries.js';
+import { makeCardKeeper } from './cards/mac.js';
+import { readCard } from './cards/index.js';
 import { eventRow, identityOf, sessionOf } from './otlp.js';
 import { estimateCost } from './pricing.js';
 
@@ -339,7 +341,7 @@ function seedPlans(db, people, t) {
   people.forEach((p, i) => { if (Object.keys(p.client).some((c) => CODEX.has(c))) cx.run(p.key, Math.round(p.plan[0] * 0.6), t + 2 * 3600_000, Math.round(p.plan[1] * 0.7), t + (2 + (i % 5)) * 864e5, t - 8 * 60_000); });
 }
 
-export function buildDemoFile(file, { keys, days, seed = 7, at = Date.now() }) {
+export async function buildDemoFile(file, { keys, days, seed = 7, at = Date.now() }) {
   const people = DEMO_TEAM.filter((p) => keys.includes(p.key));
   for (const f of [file, file + '-wal', file + '-shm']) fs.rmSync(f, { force: true });
   const store = openDb(file, { rollup: true });
@@ -349,18 +351,21 @@ export function buildDemoFile(file, { keys, days, seed = 7, at = Date.now() }) {
   tagSessions(store.db);
   addLines(store.db, pts);
   seedPlans(store.db, people, at);
+  await makeCardKeeper(store.db).catchUp();
   store.db.exec('ANALYZE');
   store.close();
   return ev.length;
 }
 
 export function makeDemo(file, { notify = () => {}, log = () => {}, seed = 7, now = () => Date.now(), firstDays = 9, people = DEMO_TEAM, days = 95, label = 'demo team', background = false } = {}) {
-  let store = null, q = null, sim = null, timer = null, stopAt = 0, seenAt = 0, made = 0, cutAt = 0, older = null, building = null;
+  let store = null, q = null, sim = null, timer = null, stopAt = 0, seenAt = 0, made = 0, cutAt = 0, older = null, building = null, keeper = null, keeping = Promise.resolve();
+  const keep = () => { const k = keeper; keeping = keeping.then(() => k?.drain()).catch((e) => log(`${label} cards: ${e.message}`)); return keeping; };
 
   function open() {
     if (store) return;
     store = openDb(file, { rollup: true });
     q = makeQueries(store.db, { now, rollup: () => true });
+    if (background) { keeper = makeCardKeeper(store.db, { log }); keep(); }
   }
   function regenerate() {
     try { store?.close(); } catch {}
@@ -378,8 +383,9 @@ export function makeDemo(file, { notify = () => {}, log = () => {}, seed = 7, no
     addLines(store.db, pts);
     const more = (i) => {
       if (gen !== made || !store) return;
-      if (i >= oldEv.length) { store.insertPoints(oldPts); tagSessions(store.db); addLines(store.db, oldPts); log(`${label}: ${oldEv.length} older events added`); notify(); return; }
+      if (i >= oldEv.length) { store.insertPoints(oldPts); tagSessions(store.db); addLines(store.db, oldPts); keep(); log(`${label}: ${oldEv.length} older events added`); notify(); return; }
       store.insertEvents(toRows(oldEv.slice(i, i + 5_000)));
+      keep();
       setTimeout(() => more(i + 5_000), 120).unref?.();
     };
     cutAt = cut;
@@ -412,7 +418,7 @@ export function makeDemo(file, { notify = () => {}, log = () => {}, seed = 7, no
     else if (stale) regenerate();
     seenAt = Date.now();
   }
-  function tick() {
+  async function tick() {
     if (Date.now() > stopAt) { clearInterval(timer); timer = null; log(`${label} simulator paused`); return; }
     seenAt = Date.now();
     const { ev, pts } = sim.step(Date.now());
@@ -420,14 +426,16 @@ export function makeDemo(file, { notify = () => {}, log = () => {}, seed = 7, no
     store.insertEvents(toRows(ev));
     if (pts.length) { store.insertPoints(pts); addLines(store.db, pts); }
     tagSessions(store.db);
+    await keep();
     notify();
   }
   return {
     queries(from) { ensure(); if (older && from != null && from < cutAt) older(); return q; },
+    async card(name, args) { ensure(); if (!keeper) return { building: true }; await keeping; return readCard(store.sql, name, { now: Date.now(), ...args }); },
     keepAlive() {
       ensure();
       stopAt = Date.now() + 90_000;
-      if (!timer) { timer = setInterval(tick, 1000); timer.unref?.(); log(`${label} simulator running`); }
+      if (!timer) { timer = setInterval(() => { tick().catch((e) => log(`${label}: ${e.message}`)); }, 1000); timer.unref?.(); log(`${label} simulator running`); }
     },
     warm() { ensure(); },
     reset() { regenerate(); notify(); },

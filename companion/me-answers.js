@@ -2,7 +2,7 @@ import { parseFilters, makeQueries } from '../collector/queries.js';
 import { readCard, tableOf, cardByName } from '../collector/cards/index.js';
 import { sqliteSql } from '../collector/sql.js';
 import { SUMS_VERSION } from '../collector/cards/mac.js';
-import { WORK_VERSION } from '../collector/worktable.js';
+import { WORK_VERSION, QUARTERS } from '../collector/worktable.js';
 import { QUARTER } from '../collector/rollup.js';
 
 export function makeMeAnswers(db) {
@@ -12,8 +12,8 @@ export function makeMeAnswers(db) {
     if (Date.now() - sums.at < 60_000) return sums.v;
     let v = false;
     try {
-      const st = new Map(db.prepare(`SELECT k, v FROM rollup_state WHERE k IN ('sums', 'work', ?)`).all(`workq${WORK_VERSION}`).map((r) => [r.k, r.v]));
-      v = st.get('sums') === SUMS_VERSION && st.get('work') === String(WORK_VERSION) && st.get(`workq${WORK_VERSION}`) === 'done'
+      const st = new Map(db.prepare(`SELECT k, v FROM rollup_state WHERE k IN ('sums', 'work', ?)`).all(QUARTERS).map((r) => [r.k, r.v]));
+      v = st.get('sums') === SUMS_VERSION && st.get('work') === String(WORK_VERSION) && st.get(QUARTERS) === 'done'
         && !db.prepare('SELECT 1 FROM rollup_dirty WHERE bucket < ? LIMIT 1').get(Date.now() - 2 * QUARTER);
     } catch {}
     sums = { at: Date.now(), v };

@@ -21,7 +21,7 @@ const RANGES = { '1d': ['Today', 1], '7d': ['Last 7 days', 7], '30d': ['Last 30 
 
 export function mountPerson(el, { api, cards = null, card = null, stream = null, you = false, back = null, links = {}, public: open = false, work = null }) {
   let range = '7d', data = null, win = null;
-  try { range = sessionStorage.getItem('pv-range') || '7d'; } catch {}
+  if (!new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).has('embed')) try { range = sessionStorage.getItem('pv-range') || '7d'; } catch {}
   if (!RANGES[range]) range = '7d';
   const headRange = document.querySelector('header.bar #range'), headLearn = document.querySelector('header.bar #learn-btn');
   if (headLearn) headLearn.onclick = () => { learn.on = !learn.on; hideTip(); draw(); };
@@ -144,7 +144,7 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
       try { const v = JSON.parse(kept()?.getItem(key) || 'null'); if (v && Date.now() - v.at < (local ? 7 * 864e5 : 30 * 60_000)) { hit = true; Object.assign(cardData, v.cards || {}); data = { ...v.data, ...cardData }; onScreen = asked; draw(); globalThis.PuddlePerf?.drawn(you ? 'me' : 'person'); if (local) globalThis.PuddleBar?.sync({ at: v.at }); } } catch {}
     }
     lastParams = params;
-    if (cards && !(card && globalThis.PuddleCards && !demo)) layout.ready.then(() => { if (layout.visible('code')) fetchCard('lines', params); });
+    if (cards && !(card && globalThis.PuddleCards)) layout.ready.then(() => { if (layout.visible('code')) fetchCard('lines', params); });
     const bar = globalThis.PuddleBar;
     let res;
     const retry = (why) => {
@@ -154,7 +154,7 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
       el.innerHTML = `<section class="card pv-empty"><h2>${you ? 'Waiting for Puddle on this Mac' : 'This page can\'t be reached right now'}</h2><p class="muted">${esc(why)} Trying again by itself.</p></section>`;
       clearTimeout(retryTimer); retryTimer = setTimeout(load, 5000);
     };
-    if (card && globalThis.PuddleCards && !demo) {
+    if (card && globalThis.PuddleCards) {
       const names = PuddleCards.PERSON, got = await Promise.allSettled(names.map((n) => askCard(n, params)));
       if (got.some((g) => g.reason?.gone)) return;
       const failed = names.filter((n, i) => got[i].status === 'rejected'), why = got.find((g) => g.status === 'rejected')?.reason;
