@@ -1,5 +1,6 @@
 import { workSchema, refreshWork, fillWork } from './worktable.js';
 import { fastSchema, unmarkSessionRun, unmarkUser, pqSessionRun, pqUser, pfRefresh, promptIdsOf, PQ_KEY } from './fast.js';
+import { SIDE } from './cards/count.js';
 
 export const QUARTER = 900_000;
 export const ROLLUP_VERSION = 4;
@@ -23,11 +24,11 @@ export function rollupColumns(S, e = 'e') {
       WHEN 'subagent_completed' THEN ${J('agent_type')} WHEN 'hook_execution_complete' THEN ${J('hook_name')}
       WHEN 'api_error' THEN CAST(${J('status_code', 'int')} AS TEXT) WHEN 'compaction' THEN ${J('trigger')} END`,
     by_user: `CASE WHEN ${e}.name = 'tool_decision' AND ${J('source')} LIKE 'user%' THEN 1 ELSE 0 END`,
-    compact: `CASE WHEN ${e}.name = 'api_request' AND COALESCE(${J('query_source')}, '') = 'compact' THEN 1 ELSE 0 END`,
+    compact: `CASE WHEN ${e}.name = 'api_request' AND COALESCE(${J('query_source')}, '') IN ('compact', '${SIDE}') THEN 1 ELSE 0 END`,
   };
   const inputAll = `COALESCE(${e}.input_tokens,0) + COALESCE(${e}.cache_read,0) + COALESCE(${e}.cache_creation,0)`;
   const measures = {
-    n: ['1', 'SUM'],
+    n: [`CASE WHEN ${e}.name = 'api_request' AND COALESCE(${J('query_source')}, '') = '${SIDE}' THEN 0 ELSE 1 END`, 'SUM'],
     fails: [`CASE WHEN ${e}.success = 0 THEN 1 ELSE 0 END`, 'SUM'],
     tok: [`${inputAll} + COALESCE(${e}.output_tokens,0)`, 'SUM'],
     cost: [`${e}.cost_usd`, 'SUM'],
@@ -59,7 +60,8 @@ CREATE TABLE IF NOT EXISTS event_rollup (
   n ${BIG} NOT NULL, fails ${BIG} NOT NULL, tok ${BIG}, cost ${REAL}, cache_read ${BIG}, input ${BIG}, output ${BIG}, cache_creation ${BIG}, input_all ${BIG}, ctx_max ${BIG}, win_max ${BIG},
   plen_sum ${BIG}, plen_n ${BIG} NOT NULL, hook_err ${BIG} NOT NULL, min_ts ${BIG} NOT NULL, max_ts ${BIG} NOT NULL
 );
-CREATE INDEX IF NOT EXISTS event_rollup_user_bucket ON event_rollup(user_key, bucket);
+${dialect === 'pg' ? 'CREATE INDEX IF NOT EXISTS event_rollup_user_bucket ON event_rollup(user_key, bucket);' : `CREATE INDEX IF NOT EXISTS event_rollup_user_quarter ON event_rollup(user_key, bucket, name, session_id, n, cost, ctx_max);
+DROP INDEX IF EXISTS event_rollup_user_bucket;`}
 CREATE INDEX IF NOT EXISTS event_rollup_session_bucket ON event_rollup(session_id, bucket);
 CREATE INDEX IF NOT EXISTS event_rollup_bucket ON event_rollup(bucket);
 CREATE TABLE IF NOT EXISTS rollup_state (k TEXT PRIMARY KEY, v TEXT);
@@ -188,7 +190,7 @@ export function sqliteRollup(db, S) {
   const delNull = db.prepare(`DELETE FROM event_rollup WHERE session_id IS NULL AND user_key IS ? AND bucket = ?`);
   const insNull = db.prepare(insertGrouped(S, `e.session_id IS NULL AND e.user_key IS ? AND e.ts >= ? AND e.ts < ?`));
   const old = db.prepare(`SELECT session_id, user_key, ts FROM events WHERE dedupe = ?`);
-  const tail = db.prepare(TAIL), delTail = db.prepare(`DELETE FROM active_run WHERE session_id = ? AND end_ts >= ?`), insTail = db.prepare(insertRuns(S, 'e.session_id = ? AND e.ts >= ?'));
+  const runTails = makeRunTails(db, S);
   const delP = db.prepare(`DELETE FROM prompt_rollup WHERE session_id = ? AND bucket = ?`), insP = db.prepare(insertPrompts(S, `e.session_id = ? AND e.ts >= ? AND e.ts < ?`));
   const delT = db.prepare(`DELETE FROM task_rollup WHERE session_id = ? AND bucket = ?`), insT = db.prepare(insertTasks(S, `e.session_id = ? AND e.ts >= ? AND e.ts < ?`));
   const delTNull = db.prepare(`DELETE FROM task_rollup WHERE session_id IS NULL AND user_key IS ? AND bucket = ?`), insTNull = db.prepare(insertTasks(S, `e.session_id IS NULL AND e.user_key IS ? AND e.ts >= ? AND e.ts < ?`));
@@ -201,11 +203,7 @@ export function sqliteRollup(db, S) {
     runs(sids) { for (const sid of sids) { delRuns.run(sid); insRuns.run(sid); } },
     before: (dedupe) => (dedupe == null ? null : old.get(dedupe) ?? null),
     refresh(keys) {
-      for (const [sid, since] of tailsOf(keys)) {
-        let b = since - RUN_GAP;
-        for (let i = 0; i < 50; i++) { const r = tail.get(sid, b); const nb = r?.b == null ? b : Math.min(Number(r.b), b); if (nb >= b) break; b = nb; }
-        delTail.run(sid, b); insTail.run(sid, b);
-      }
+      for (const r of bucketRuns(keys)) runTails(r.sid, r.from, r.to);
       for (const k of keys) {
         if (k.session_id != null) { del.run(k.session_id, k.bucket); ins.run(k.session_id, k.bucket, k.bucket + QUARTER); delP.run(k.session_id, k.bucket); insP.run(k.session_id, k.bucket, k.bucket + QUARTER); delT.run(k.session_id, k.bucket); insT.run(k.session_id, k.bucket, k.bucket + QUARTER); }
         else { delNull.run(k.user_key, k.bucket); insNull.run(k.user_key, k.bucket, k.bucket + QUARTER); delPNull.run(k.user_key, k.bucket); insPNull.run(k.user_key, k.bucket, k.bucket + QUARTER); delTNull.run(k.user_key, k.bucket); insTNull.run(k.user_key, k.bucket, k.bucket + QUARTER); }
@@ -284,11 +282,40 @@ function insertRuns(S, cond) {
   const names = ACTIVE_NAMES.map((x) => `'${x}'`).join(', ');
   return `INSERT INTO active_run (user_key, session_id, org, start_ts, end_ts, n)
     SELECT user_key, session_id, org, MIN(ts), MAX(ts), COUNT(*) FROM (
-      SELECT user_key, session_id, org, ts, SUM(brk) OVER (PARTITION BY session_id, org ORDER BY ts, id ROWS UNBOUNDED PRECEDING) run FROM (
+      SELECT user_key, session_id, org, ts, SUM(brk) OVER (PARTITION BY session_id, user_key, org ORDER BY ts, id ROWS UNBOUNDED PRECEDING) run FROM (
         SELECT e.user_key, e.session_id, ${org} org, e.ts, e.id,
-          CASE WHEN e.ts - LAG(e.ts) OVER (PARTITION BY e.session_id, ${org} ORDER BY e.ts, e.id) < ${RUN_GAP} THEN 0 ELSE 1 END brk
+          CASE WHEN e.ts - LAG(e.ts) OVER (PARTITION BY e.session_id, e.user_key, ${org} ORDER BY e.ts, e.id) < ${RUN_GAP} THEN 0 ELSE 1 END brk
         FROM events e WHERE e.session_id IS NOT NULL AND e.name IN (${names}) AND ${cond}) t) r
     GROUP BY user_key, session_id, org, run`;
+}
+function makeRunTails(db, S) {
+  const cuts = new Map(), names = ACTIVE_NAMES.map((x) => `'${x}'`).join(', '), key = (r) => JSON.stringify([r.user_key, r.org]);
+  const tail = db.prepare(TAIL), del = db.prepare('DELETE FROM active_run WHERE rowid = ?'), ins = db.prepare('INSERT INTO active_run (user_key, session_id, org, start_ts, end_ts, n) VALUES (?, ?, ?, ?, ?, ?)');
+  const events = db.prepare(`SELECT user_key, ${S.json('attrs_json', 'context.org')} org, ts FROM events WHERE session_id = ? AND ts >= ? AND ts <= ? AND name IN (${names}) ORDER BY ts, id`);
+  const stored = db.prepare('SELECT rowid id, user_key, org, start_ts, end_ts, n FROM active_run WHERE session_id = ? AND end_ts >= ? AND start_ts < ?');
+  return (sid, since, until) => {
+    const free = until + RUN_GAP, all = cuts.get(sid) || [], kept = all.filter((c) => c.at <= since), later = all.filter((c) => c.at >= free && c.open.every((r) => r.start_ts >= free));
+    let cut = kept.at(-1), from = since - RUN_GAP;
+    if (!cut) {
+      for (let i = 0; i < 50; i++) { const r = tail.get(sid, from); const nb = r?.b == null ? from : Math.min(Number(r.b), from); if (nb >= from) break; from = nb; }
+      cut = { at: from, open: [] };
+    } else from = cut.at - RUN_GAP + 1;
+    const last = new Map(cut.open.map((r) => [key(r), { ...r }])), runs = [...last.values()], next = { at: since, open: null };
+    const mark = () => { next.open = [...last.values()].filter((r) => since - r.end_ts < RUN_GAP).map((r) => ({ ...r })); };
+    const was = stored.all(sid, from, free), to = was.reduce((t, r) => Math.max(t, r.end_ts), free);
+    for (const e of events.all(sid, cut.at, to)) {
+      if (!next.open && e.ts >= since) mark();
+      const k = key(e), r = last.get(k);
+      if (r && e.ts - r.end_ts < RUN_GAP) { r.end_ts = e.ts; r.n++; }
+      else { const run = { user_key: e.user_key, org: e.org, start_ts: e.ts, end_ts: e.ts, n: 1 }; last.set(k, run); runs.push(run); }
+    }
+    if (!next.open) mark();
+    cuts.set(sid, [...kept.filter((c) => c.at < since), next, ...later]);
+    const at = (r) => `${key(r)}|${r.start_ts}|${r.end_ts}|${r.n}`, had = new Map();
+    for (const r of was) { if (had.has(at(r))) del.run(had.get(at(r))); had.set(at(r), r.id); }
+    for (const r of runs) if (r.start_ts < free && !had.delete(at(r))) ins.run(r.user_key, sid, r.org, r.start_ts, r.end_ts, r.n);
+    for (const id of had.values()) del.run(id);
+  };
 }
 const TAIL = `SELECT MIN(start_ts) b FROM active_run WHERE session_id = ? AND end_ts >= ?`;
 export const tailsOf = (keys) => { const m = new Map(); for (const k of keys) if (k.session_id != null) m.set(k.session_id, Math.min(m.get(k.session_id) ?? Infinity, k.bucket)); return m; };

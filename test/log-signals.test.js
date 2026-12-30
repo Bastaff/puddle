@@ -77,7 +77,7 @@ test('the session log gives every timing, flag and label, and keeps no text', as
   await buildCards(S);
   const card = await readCard(S, 'prompts', { from: Date.parse('2026-01-01T00:00:00Z'), to: Date.parse('2026-01-02T00:00:00Z'), tz: 0, now: Date.parse('2026-01-02T00:00:00Z'), members: null, user: null });
   const tr = card.promptTraits;
-  assert.deepEqual([tr.n, tr.known, tr.plan, tr.queued, tr.interrupt], [2, 2, 2, 0, 1], 'the Prompting card reads the traits the log reader wrote; a send-to-log delay is not typed ahead');
+  assert.deepEqual([tr.n, tr.known, tr.plan, tr.queued, tr.interrupt], [1, 1, 1, 0, 0], 'the Prompting card reads the traits the log reader wrote, for the typed prompt only; a send-to-log delay is not typed ahead');
 
   store.db.exec(rollupSchema('sqlite'));
   await fillWork(S); await fillQuarters(S);
@@ -135,8 +135,8 @@ test('Codex turns, interrupts and thread kind; Antigravity step durations', () =
     { type: 'ERROR_MESSAGE', source: 'SYSTEM', status: 'DONE', step_index: 3, created_at: T('2026-01-01T10:00:11Z') },
   ].map((r) => JSON.stringify(r)).join('\n'), { sessionId: 'g1' });
   assert.equal(g.prompts[0].source, 'typed');
-  assert.equal(g.reqs[0].ms, 4000);
-  assert.equal(g.steps[0].ms, 6000);
+  assert.equal(g.reqs[0].ms, 6000);
+  assert.equal(g.steps[0].ms, 1000);
   assert.equal(g.errors.length, 1);
 });
 
@@ -201,7 +201,7 @@ test('a message typed while the agent works and a slash command are each marked;
   await buildCards(S);
   const day = { from: Date.parse('2026-01-01T00:00:00Z'), to: Date.parse('2026-01-02T00:00:00Z'), tz: 0, now: Date.parse('2026-01-02T00:00:00Z'), members: null, user: null };
   const tr = (await readCard(S, 'prompts', day)).promptTraits;
-  assert.deepEqual([tr.n, tr.known, tr.queued, tr.command], [4, 4, 1, 2], 'the Prompting card counts both, out of every prompt');
+  assert.deepEqual([tr.n, tr.known, tr.queued, tr.command, tr.sent], [3, 3, 1, 2, 4], 'the Prompting card counts the two typed messages and the command sent as a prompt; the local command only as a command');
 
   const all = JSON.stringify(store.db.prepare('SELECT * FROM events').all());
   assert.ok(!all.includes('rename the helper') && !all.includes('/review') && !all.includes('login change') && !all.includes('another session') && !all.includes('deploy'), 'no text or command name from the log is kept');

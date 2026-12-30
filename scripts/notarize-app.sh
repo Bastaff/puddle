@@ -3,7 +3,7 @@ set -euo pipefail
 APP="${1:-$(cd "$(dirname "$0")/.." && pwd)/companion-app/target/release/bundle/macos/Puddle.app}"
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 fail() { printf '✗ %s\n' "$*"; exit 1; }
-[ -d "$APP" ] || fail "no $APP: build it first (see the top of this script)"
+[ -d "$APP" ] || fail "no $APP: build it first"
 
 say "1. Signed with a Developer ID, hardened runtime, whole"
 codesign --verify --deep --strict "$APP" || fail "the signature isn't whole"

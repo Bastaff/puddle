@@ -1,4 +1,4 @@
-import { puddleEnv, dataDir, fromPuddle } from '../collector/env.js';
+import { puddleEnv, dataDir, fromPuddle, localHost } from '../collector/env.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { claudePlans, claudeHistoryFile } from './scan.js';
 import { scanThread } from './scan-thread.js';
 import { topConversations } from '../collector/queries.js';
-import { startPersonal } from './personal.js';
+import { lastReport } from '../collector/local-reports.js';
+import { startPersonal, makeAccess, safeHeaders, localPage, localAssets, locked } from './personal.js';
 import { makeColour } from './colour.js';
 import { makeCloud, serviceUrl } from './cloud.js';
 import { makeUpdater, currentVersion, currentBuilt } from './update.js';
@@ -18,16 +19,22 @@ import { ingestKey, sameKey, makeForwarder } from './forwarder.js';
 import { makeCodexLimits } from './codex-limits.js';
 import { makeAntigravityLimits } from './antigravity-limits.js';
 import { makeCost, noteStop } from './cost.js';
+import { keepShort } from './log-file.js';
+import { said, scrubLine } from '../collector/scrub.js';
 import { makeTitles } from './titles.js';
 import { startMirror } from './mirror.js';
 import { startPresenceSend, noteTeams } from './presence.js';
 import { makePlan } from './plan.js';
+import { makeTeamReports } from './team-reports.js';
 import { themeRoute } from './theme.js';
 import { planLabel } from '../collector/agents.js';
 import { makeKeeper, agentConnections } from './connections.js';
+import { makeGentle } from './gentle.js';
+import { makeSkills, reportCommand } from './skills.js';
 import { bundleOf, realBundle, placeKind } from './place.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
+const assets = localAssets(['/', PUBLIC]);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 
 export function workFromScan(scan, from) {
@@ -69,13 +76,18 @@ export function labelPlans(latest, sc) {
   });
 }
 
-export function startCompanion({ port = 4600, home = os.homedir(), env = process.env, log = console.log, listen = true } = {}) {
+const SCAN_SOON = 30_000, SCAN_ALL = 5 * 60_000;
+
+export const openDoor = (port) => new Promise((ok, no) => { const door = http.createServer(); door.once('error', no); door.listen(port, '127.0.0.1', () => { door.off('error', no); ok(door); }); });
+
+export function startCompanion({ port = 4600, home = os.homedir(), env = process.env, log = console.log, listen = true, door = null, gentle = null } = {}) {
   puddleEnv(env);
   const dir = dataDir(home, env);
   const choicesFile = path.join(dir, 'companion.json');
-  let shareAsk = 0, lastReport = null;
+  let shareAsk = 0, lastProblem = null;
   let sendSoon = () => {}, sending = () => null;
-  const personal = startPersonal({ home: dir, port: port + 1, log, listen, onData: () => sendSoon(), onError: (k) => errors.note(k), share: (action, body) => cloud.share(action, body),
+  const access = makeAccess({ dir, port, scheme: env.PUDDLE_DEV ? 'puddle-dev' : 'puddle', log });
+  const personal = startPersonal({ home: dir, port: port + 1, log, listen, access, gentle, command: () => reportCommand({ home, env }), onData: () => sendSoon(), onError: (k) => errors.note(k), onRead: (st) => cost.read(st), share: (action, body) => cloud.share(action, body),
     shareNext: () => { const on = Date.now() - shareAsk < 120_000; shareAsk = 0; return on; },
     layout: { get: () => cloud.layouts(), set: (b) => cloud.setLayout(b) },
     colour: makeColour({ dir, cloud: () => cloud, name: () => (cloud.email() || '').split('@')[0], log }),
@@ -84,8 +96,8 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
         async preview() {
           const report = await diagnose({ dir, serviceUrl: serviceUrl(env), scan: getScan(), agents: env.PUDDLE_DEV ? null : keeper.state(), cost: cost.summary(), errors: errors.list(), update: updater.state,
             signer: theSigner(), history: (() => { try { return personal.backfill.status(); } catch { return null; } })(), connected: cloud.connected(), version: currentVersion(), built: currentBuilt(), statusline: env.PUDDLE_DEV ? null : statusLineIsPuddle(home, dir) });
-          lastReport = { at: Date.now(), report, log: tailLog(path.join(dir, 'companion.log')) };
-          return lastReport;
+          lastProblem = { at: Date.now(), report, log: tailLog(path.join(dir, 'companion.log')) };
+          return lastProblem;
         },
         async send(b = {}) {
           const message = String(b.message || '').slice(0, 2000), email = String(b.email || '').trim().slice(0, 200);
@@ -93,7 +105,7 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
             const r = await cloud.report({ v: 1, app: { version: currentVersion(), signedIn: cloud.connected() }, message: message || undefined, email: email || undefined }).catch((e) => ({ status: 0, data: { error: e.cause?.code || e.name } }));
             return { status: r.status, id: r.data?.id || null };
           }
-          const p = lastReport && Date.now() - lastReport.at < 15 * 60_000 ? lastReport : await this.preview();
+          const p = lastProblem && Date.now() - lastProblem.at < 15 * 60_000 ? lastProblem : await this.preview();
           const r = await cloud.report({ ...p.report, log: b.log === false ? [] : p.log, message: message || undefined, email: email || undefined }).catch((e) => ({ status: 0, data: { error: e.cause?.code || e.name } }));
           return { status: r.status, id: r.data?.id || null };
         },
@@ -101,15 +113,19 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
       mac: () => ({ connected: cloud.connected(), email: cloud.email(), website: Boolean(serviceUrl(env)), version: currentVersion(), accounts: (getScan().accounts || []).filter((a) => Object.keys(a.surfaces || {}).length)
         .map(({ tool, kind, org, plan }) => ({ tool, kind, org, plan })) }),
       contexts: async () => Object.fromEntries(((await scanNow()).sessions || []).filter((x) => x.id && (x.repo || x.folder)).map((x) => [x.id, { repo: x.repo || null, folder: x.repo ? null : x.folder, title: x.title || null, branch: x.branch || null }])),
-      projects: () => Object.fromEntries((getScan().sessions || []).filter((x) => x.id && (x.repo || x.folder)).map((x) => [x.id, x.repo || x.folder])), nav: async () => { const r = await cloud.nav(); if (!env.PUDDLE_DEV && r?.data) delete r.data.demo; return r; }, link: (next) => cloud.dashboardLink(next), signOut: async () => { await cloud.signOut(); fs.rmSync(choicesFile, { force: true }); } } });
+      projects: () => Object.fromEntries((getScan().sessions || []).filter((x) => x.id && (x.repo || x.folder)).map((x) => [x.id, x.repo || x.folder])), nav: async () => { const r = await cloud.nav(); if (!env.PUDDLE_DEV && r?.data) delete r.data.demo; return r; }, link: (next) => cloud.dashboardLink(next), signOut: async () => { await cloud.signOut(); fs.rmSync(choicesFile, { force: true }); keepSkills(); } } });
   let cached = null, scanning = null;
-  const EMPTY = { days: 90, scannedAt: 0, tools: [], plans: [], accounts: [], places: [], sessions: [], daily: [], totals: { sessions: 0, prompts: 0, minutes: 0, activeDays: 0 }, blindSpots: [] };
-  const scanner = scanThread({ home, env, log });
-  const refresh = () => (scanning ||= scanner.request(titles.names()).then((data) => {
-    scanning = null;
-    if (data) { cached = { at: Date.now(), data }; for (const r of data.plans || []) plan.record(r); claudeLimitHits(); }
-    return cached?.data || EMPTY;
-  }));
+  const EMPTY = { days: 90, scannedAt: 0, tools: [], plans: [], accounts: [], places: [], sessions: [], daily: [], totals: { sessions: 0, minutes: 0, activeDays: 0 }, blindSpots: [] };
+  const scanner = scanThread({ home, env, placesFile: path.join(dir, 'scan-places'), log, ...(gentle ? { thread: gentle.thread } : {}) });
+  const refresh = () => {
+    const moved = personal.moved();
+    return scanning ||= scanner.request(titles.names()).then((data) => {
+      scanning = null;
+      if (data) { cached = { at: Date.now(), moved, data }; for (const r of data.plans || []) plan.record(r); claudeLimitHits(); }
+      if (data?.more && !closed) refresh();
+      return cached?.data || EMPTY;
+    });
+  };
   const claudeOrg = () => {
     const dir = env.CLAUDE_CONFIG_DIR;
     for (const f of dir ? [path.join(dir, '.claude.json')] : [path.join(home, '.claude.json'), path.join(home, '.claude', '.claude.json')]) {
@@ -127,7 +143,11 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
       plan.record({ ...(cur || {}), agent: 'claude-code', org, ts: h.ts, [`${slot[h.kind]}_pct`]: 100, [`${slot[h.kind]}_reset`]: h.resets });
     }
   };
-  const getScan = () => { if (!cached || Date.now() - cached.at > 30_000) refresh(); return cached?.data || EMPTY; };
+  const getScan = () => {
+    const age = cached ? Date.now() - cached.at : Infinity;
+    if (age > SCAN_ALL || (age > SCAN_SOON && personal.moved() !== cached.moved)) refresh();
+    return cached?.data || EMPTY;
+  };
   const scanNow = async (fresh) => (fresh || !cached ? refresh() : getScan());
   const errors = makeErrors();
   const titles = makeTitles({ dir });
@@ -137,14 +157,16 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
   const agLimits = makeAntigravityLimits({ home, record: (r) => plan.record(r), account: () => (getScan().accounts || []).find((a) => a.tool === 'antigravity' && a.id !== 'none')?.id || null });
   const forwarder = makeForwarder({ send: (p, body, o) => cloud.forward(p, body, o), log, onError: (k) => errors.note(k) });
   const plan = makePlan({ dir, cloud, log, onError: (why) => errors.note('plan-send', why) });
+  const teamReports = makeTeamReports({ dir, cloud, log, onError: (k, why) => errors.note(k, why) });
   let lastShape = null;
   const planWatch = watchClaudePlans(home, (r) => plan.record(r), log);
   let closed = false;
   const timers = [];
   const keeper = makeKeeper({ home, env, credentials: () => (cloud.connected() ? ingest : null), connect: (only) => cloud.connectAgent(only), log, onError: (k) => errors.note(k) });
-  const cost = makeCost({ dir, reads: () => personal.backfill.status(), errors, timers: listen });
+  const skills = makeSkills({ home, env, dir, log, onError: (k) => errors.note(k) });
+  const cost = makeCost({ dir, errors, timers: listen, ...(gentle ? { also: gentle.used } : {}) });
   const report = (sc = getScan()) => setupReport({ scan: sc, lineSeen: titles.seen(), version: currentVersion(), built: currentBuilt(),
-    statusline: env.PUDDLE_DEV ? null : statusLineIsPuddle(home, dir), errors: errors.list(), agents: env.PUDDLE_DEV ? null : keeper.state(), cost: cost.summary(), history: (() => { try { return personal.backfill.status(); } catch { return null; } })() });
+    statusline: env.PUDDLE_DEV ? null : statusLineIsPuddle(home, dir), errors: errors.list(), agents: env.PUDDLE_DEV ? null : keeper.state(), cost: cost.summary(), reported: lastReport(dir), history: (() => { try { return personal.backfill.status(); } catch { return null; } })() });
   let tick = Date.now(), wokeAt = 0;
   const checkIn = async (again = false) => {
     let body = null; try { body = report(await scanNow()); } catch (e) { errors.note('scan'); log(`report: ${e.message}`); }
@@ -154,9 +176,10 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
       else setTimeout(() => { if (!closed) checkIn(true); }, 30_000).unref?.();
       return null;
     });
-    if (r?.status === 401 && cloud.connected()) { log('key no longer valid: signing out'); await cloud.signOut({ forget: false }); fs.rmSync(choicesFile, { force: true }); return; }
+    if (r?.status === 401 && cloud.connected()) { log('key no longer valid: signing out'); await cloud.signOut({ forget: false }); fs.rmSync(choicesFile, { force: true }); keepSkills(); return; }
     if (r?.status >= 500) errors.note('check-in', whyOf(r.status));
     if (r?.status === 200 && r.data?.teams != null) noteTeams(dir, r.data.teams);
+    if (r?.status === 200) teamReports.keep(r.data);
     if (r?.status === 200) await cloud.healKeys().catch((e) => { errors.note('keys'); log(`keys: ${e.message}`); });
   };
   const sync = async () => (closed ? null : Promise.all([checkIn(), cloud.syncContexts(await scanNow()).catch((e) => { errors.note('contexts'); log(`sync: ${e.message}`); })]));
@@ -167,9 +190,12 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
   };
   const syncTimer = listen ? setInterval(onTick, 120_000) : null;
   if (listen) timers.push(setTimeout(sync, 3_000));
+  const shorten = () => keepShort(path.join(dir, 'companion.log'));
+  if (listen) { shorten(); timers.push(setInterval(shorten, 3600_000)); }
   const settled = listen && !['temporary', 'trash', 'gone'].includes(placeKind(bundleOf()));
   if (settled) timers.push(setTimeout(() => cloud.refreshStatusLine().catch(() => errors.note('statusline')), 5_000));
-  const keepAgents = () => (closed ? null : keeper.keep().catch((e) => { errors.note('connect'); log(`agents: ${e.message}`); }));
+  const keepSkills = () => (settled && !closed ? skills.keep() : null);
+  const keepAgents = () => (closed ? null : (keepSkills(), keeper.keep().catch((e) => { errors.note('connect'); log(`agents: ${e.message}`); })));
   if (settled) { timers.push(setTimeout(keepAgents, 8_000)); const t = setInterval(keepAgents, 600_000); t.unref?.(); timers.push(t); }
   const updater = makeUpdater({ serviceUrl: () => serviceUrl(env), log, dir });
   if (settled) timers.push(setTimeout(updater.check, 10_000), setInterval(updater.check, 15 * 60_000));
@@ -191,19 +217,16 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
 
   const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
 
-  const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
+  const server = (door || http.createServer()).on('request', async (req, res) => {
+    const nonce = safeHeaders(res, { frames: `http://127.0.0.1:${port + 1}` });
+    if (!localHost(req)) return json(res, 403, { error: 'forbidden' });
+    const url = URL.parse(req.url, 'http://localhost');
+    if (!url) return json(res, 400, { error: 'bad address' });
     try {
+      if (access.guards(url.pathname) && !(await access.allows(req))) return locked(res, url.pathname, nonce, access.scheme);
       if (/^\/__(joule|puddle)\//.test(url.pathname)) { res.writeHead(204); return res.end(); }
       if (url.pathname === '/api/scan') return json(res, 200, await scanNow(url.searchParams.has('fresh')));
       if (url.pathname === '/api/theme') return themeRoute(req, res, dir, json);
-      if (url.pathname === '/agents.js') { res.writeHead(200, { 'content-type': TYPES['.js'], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', 'agents.js'))); }
-      if (url.pathname === '/theme.js') { res.writeHead(200, { 'content-type': TYPES['.js'], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', 'theme.js'))); }
-      if (/^\/brand\/[\w-]+\.svg$/.test(url.pathname)) { res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', url.pathname))); }
-      if (/^\/vendor\/outfit-[\w-]+\.woff2$/.test(url.pathname)) { res.writeHead(200, { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=604800' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', url.pathname))); }
-      if (['/craft.js', '/fmt.js', '/teamcards.js', '/board.css', '/cards.css', '/you.css'].includes(url.pathname)) { res.writeHead(200, { 'content-type': TYPES[path.extname(url.pathname)], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', url.pathname.slice(1)))); }
-      if (url.pathname === '/tokens.css') { res.writeHead(200, { 'content-type': TYPES['.css'], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', 'tokens.css'))); }
-      if (url.pathname === '/squircle.js') { res.writeHead(200, { 'content-type': TYPES['.js'], 'cache-control': 'no-store' }); return res.end(fs.readFileSync(path.join(PUBLIC, '..', '..', 'collector', 'public', 'squircle.js'))); }
       if ((url.pathname === '/api/statusline' || url.pathname === '/api/plan') && req.method === 'POST') {
         if (!fromPuddle(req) || req.headers.origin) return json(res, 403, { error: 'forbidden' });
         const b = await readBody(req);
@@ -221,7 +244,7 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
         return json(res, 200, { ...t, minutes: m, label: `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}` });
       }
       if (url.pathname.startsWith('/api/card/') && req.method === 'GET') {
-        const r = await fetch(`http://127.0.0.1:${port + 1}${url.pathname}${url.search}`).catch(() => null);
+        const r = await fetch(`http://127.0.0.1:${port + 1}${url.pathname}${url.search}`, { headers: { authorization: `Bearer ${access.key}` } }).catch(() => null);
         res.writeHead(r?.status || 502, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         return res.end(r ? await r.text() : '{}');
       }
@@ -229,16 +252,18 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
         if (!fromPuddle(req)) return json(res, 403, { error: 'forbidden' });
         await cloud.signOut();
         fs.rmSync(choicesFile, { force: true });
+        keepSkills();
         return json(res, 200, { ok: true });
       }
       if ((url.pathname === '/api/remove' || url.pathname === '/api/detach') && req.method === 'POST') {
         if (!fromPuddle(req)) return json(res, 403, { error: 'forbidden' });
         const full = url.pathname === '/api/remove';
+        skills.remove();
         const out = await cloud.signOut(full ? {} : { forget: false, revoke: false });
         fs.rmSync(choicesFile, { force: true });
         const left = Object.entries(env.PUDDLE_DEV ? {} : agentConnections({ home, env, token: null, url: null })).filter(([, s]) => s === 'stale' || s === 'connected').map(([a]) => a);
         const steps = { agents: out.agents && !left.length, key: full ? out.revoked : true };
-        if (!steps.agents) log(`remove: agent settings still point at Puddle (${left.join(', ') || out.text})`);
+        if (!steps.agents) log(`remove: agent settings still point at Puddle (${left.join(', ') || said(out.text)})`);
         return json(res, 200, { ok: steps.agents && steps.key, steps, dir });
       }
       if (url.pathname === '/api/quit' && req.method === 'POST') {
@@ -266,13 +291,13 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
         fs.writeFileSync(choicesFile, JSON.stringify({ ...choices, savedAt: Date.now() }, null, 2), { mode: 0o600 });
         return json(res, 200, { ok: true });
       }
-      const cloudCalls = { '/api/pair': (b) => cloud.pair(b.code, b.url), '/api/team/join': (b) => cloud.join(b.code, b.team),
+      const cloudCalls = { '/api/pair': (b) => cloud.pair(b.code, b.url, b.nonce), '/api/pair/info': (b) => cloud.pairInfo(b.code, b.url, b.nonce), '/api/team/join': (b) => cloud.join(b.code, b.team),
         '/api/signin/code': (b) => cloud.sendCode(b.email), '/api/signin/verify': (b) => cloud.signIn(b.email, b.code) };
       if (cloudCalls[url.pathname] && req.method === 'POST') {
         if (!fromPuddle(req)) return json(res, 403, { error: 'forbidden' });
         const b = await readBody(req);
         const r = await cloudCalls[url.pathname](b).catch((e) => ({ status: 502, data: { error: `Couldn't reach Puddle: ${e.message}` } }));
-        if (r.status === 200 && url.pathname !== '/api/signin/code') await sync();
+        if (r.status === 200 && !['/api/signin/code', '/api/pair/info'].includes(url.pathname)) await sync();
         return json(res, r.status, r.data);
       }
       if (url.pathname === '/api/dashboard-link' && req.method === 'POST') {
@@ -327,39 +352,29 @@ export function startCompanion({ port = 4600, home = os.homedir(), env = process
           return json(res, 200, { real: true, code: real.code, team: real.team.name, from: real.owner || 'Your team',
             accounts: s.accounts.filter((a) => a.kind === 'work').map((a) => a.key), places: [] });
         }
-        if (!url.searchParams.has('sim')) return json(res, 200, null);
-        const s = await scanNow();
-        const work = s.accounts.filter((a) => a.kind === 'work');
-        const org = work.find((a) => a.org)?.org;
-        return json(res, 200, work.length || s.places.length ? {
-          team: org || 'Acme', from: 'Your manager',
-          accounts: work.map((a) => a.key),
-          places: s.places.filter((p) => p.type === 'owner' && p.workShare >= 0.5).map((p) => p.key),
-          sees: ['Time with agents', 'Sessions and prompts (counts only)', 'Tokens and cost', 'Tools used', 'Errors and blockers'],
-          never: ['What you typed', 'What the agent answered', 'File contents and commands', 'Anything you leave unticked'],
-        } : null);
+        return json(res, 200, null);
       }
-      let p = path.normalize(url.pathname === '/' ? '/index.html' : url.pathname);
-      const file = path.join(PUBLIC, p);
-      if (!file.startsWith(PUBLIC)) return json(res, 404, {});
-      fs.readFile(file, (err, data) => {
-        if (err) return json(res, 404, { error: 'not found' });
-        res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
-        res.end(data);
-      });
+      const p = url.pathname === '/' ? '/index.html' : url.pathname, page = path.extname(p) === '.html' && assets.get(p);
+      if (page) { res.writeHead(200, { 'content-type': TYPES['.html'], 'cache-control': 'no-store' }); return res.end(localPage(page.body().toString('utf8'), nonce, access.scheme, assets)); }
+      if (assets.answer(req, res, { path: p, v: url.searchParams.get('v'), compress: false })) return;
+      return json(res, 404, { error: 'not found' });
     } catch (e) { json(res, 500, { error: String(e.message || e) }); }
   });
   if (listen) {
     server.on('error', (e) => { if (e.code === 'EADDRINUSE') { log(`Port ${port} is busy — the companion preview is probably already running at http://127.0.0.1:${port}`); process.exit(1); } throw e; });
-    server.listen(port, '127.0.0.1', () => log(`Puddle companion preview: http://127.0.0.1:${port}`));
-  }
-  return { server, personal, cloud, checkIn, forwarder, ingest, close: () => { closed = true; forwarder.close(); codexLimits.close(); agLimits.close(); scanner.close(); clearInterval(syncTimer); for (const t of timers) clearTimeout(t); mirror?.stop(); presenceSend?.stop(); cost.close(); plan.close(); planWatch?.close(); titles.close(); server.close(); personal.close(); } };
+    const up = () => { access.publish(); log(`Puddle companion preview: http://127.0.0.1:${port}`); };
+    if (door) up(); else server.listen(port, '127.0.0.1', up);
+  } else access.publish();
+  return { server, personal, access, cloud, checkIn, forwarder, ingest, close: () => { closed = true; teamReports.stop(); access.forget(); forwarder.close(); codexLimits.close(); agLimits.close(); scanner.close(); clearInterval(syncTimer); for (const t of timers) clearTimeout(t); mirror?.stop(); presenceSend?.stop(); cost.close(); plan.close(); planWatch?.close(); titles.close(); server.close(); personal.close(); gentle?.close(); } };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try { os.setPriority(10); } catch {}
-  process.on('uncaughtException', (e) => { noteStop(dataDir(os.homedir(), process.env), e); console.error(e); process.exit(1); });
-  startCompanion({ port: Number(process.env.PORT) || 4600 });
+  const plain = (m) => String(m).split('\n').map((l) => scrubLine(l.replace(/file:\/\/.*?\/([\w.-]+\.[cm]?js)(?=:\d)/g, '$1'))).join('\n'), log = (m) => console.log(plain(m));
+  process.on('uncaughtException', (e) => { noteStop(dataDir(os.homedir(), process.env), e); console.error(plain(e?.stack || e)); process.exit(1); });
+  const port = Number(process.env.PORT) || 4600;
+  const door = await openDoor(port).catch((e) => { console.error(e.code === 'EADDRINUSE' ? `Port ${port} is busy: another Puddle helper is running` : plain(e.message)); process.exit(1); });
+  startCompanion({ port, door, log, gentle: makeGentle({ log }) });
   if (process.env.PUDDLE_LOOP_STATS) {
     const { monitorEventLoopDelay } = await import('node:perf_hooks');
     const loop = monitorEventLoopDelay({ resolution: 10 }); loop.enable();

@@ -7,11 +7,13 @@ const params = new URLSearchParams(location.search);
 const MODE = params.has('app') ? 'app' : 'web';
 const logo = (size) => `<img class="mark" src="/brand/icon.svg" width="${size}" height="${size}" alt="">`;
 const LOGO = logo(12);
+const signing = (body, cls = '') => { $('#app').innerHTML = `<section class="screen sign"><div class="sign-logo"><img class="on-light" src="/brand/logo-light.svg" alt="Puddle"><img class="on-dark" src="/brand/logo-dark.svg" alt="Puddle"></div><div class="sign-card${cls}">${body}</div></section>`; };
+const DONE = '<svg class="ok" viewBox="0 0 52 52" aria-hidden="true"><path d="M14 27l8 8 16-18"/></svg>';
 const native = (cmd) => { if (MODE !== 'web') location.href = '/__joule/' + cmd; };
 document.body.classList.add('mode-' + MODE);
 if (MODE !== 'web') document.addEventListener('contextmenu', (e) => e.preventDefault());
 
-const state = { scan: null, invite: null, simInvite: false, track: {}, team: {}, step: 'scan', teamRows: null, nudged: new Set() };
+const state = { scan: null, invite: null, track: {}, team: {}, step: 'scan', teamRows: null, nudged: new Set() };
 
 const clock = (min) => { min = Math.round(min); return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`; };
 const n = (x) => (x >= 1e4 ? Math.round(x / 1e3) + 'k' : x.toLocaleString());
@@ -24,16 +26,15 @@ async function load(fresh) {
   state.scan = await (await fetch('/api/scan' + (fresh ? '?fresh' : ''))).json();
   const saved = await (await fetch('/api/choices')).json();
   for (const a of state.scan.accounts) state.track[a.key] = true;
-  if (saved.savedAt) Object.assign(state, { team: saved.team || {}, simInvite: !!saved.simInvite, solo: !!saved.solo });
-  $('#sim-invite').checked = state.simInvite;
+  if (saved.savedAt) Object.assign(state, { team: saved.team || {}, solo: !!saved.solo });
   await loadInvite();
   return !!saved.savedAt;
 }
 async function loadInvite() {
-  state.invite = await (await fetch('/api/invite' + (state.simInvite ? '?sim' : ''))).json().catch(() => null);
+  state.invite = await (await fetch('/api/invite')).json().catch(() => null);
   state.teamRows = null;
 }
-const save = () => fetch('/api/choices', { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle': '1' }, body: JSON.stringify({ track: state.track, team: state.invite ? state.team : {}, simInvite: state.simInvite, solo: !!state.solo, team_name: state.invite?.team || null }) });
+const save = () => fetch('/api/choices', { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle': '1' }, body: JSON.stringify({ track: state.track, team: state.invite ? state.team : {}, solo: !!state.solo, team_name: state.invite?.team || null }) });
 
 const tracked = () => state.scan.sessions.filter((s) => state.track[s.account]);
 const coveredBy = (placeKey, accounts) => { const own = state.scan.sessions.filter((s) => s.place === placeKey); return own.length > 0 && own.every((s) => accounts[s.account]); };
@@ -137,15 +138,16 @@ function team() {
     body: rows.join('') || '<p class="foot">Nothing yet. Your work shows up as soon as you use Claude Code or Codex.</p>',
     next: inv.real ? `Join ${esc(inv.team)}` : 'Continue', back: false });
   $('#app .screen').insertAdjacentHTML('beforeend', '<button class="linkish" id="decline" type="button">Not now</button>');
-  $('#decline').onclick = async () => { if (inv.real) await fetch('/api/invite/decline', { method: 'POST', headers: { 'x-puddle': '1' } }).catch(() => {}); state.invite = null; state.team = {}; await save(); go('done'); };
+  $('#decline').onclick = async () => { if (inv.real) await inTime(post('/api/invite/decline')); state.invite = null; state.team = {}; await save().catch(() => {}); go('done'); };
   $('#next').onclick = async (e) => {
     if (state.invite?.real) {
-      e.target.disabled = true; e.target.textContent = 'Joining…';
-      const r = await fetch('/api/team/join', { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle': '1' }, body: JSON.stringify({ code: state.invite.code, team: state.team }) });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) { e.target.disabled = false; e.target.textContent = 'Try again'; $('.hint').textContent = d.error || 'Could not join right now.'; $('.hint').style.color = 'var(--s2)'; return; }
-      state.joined = d;
-      await save();
+      const no = $('#decline'); no.disabled = true;
+      const r = await press(e.target, 'Joining…', () => post('/api/team/join', { code: state.invite.code, team: state.team }));
+      if (!r) return;
+      no.disabled = false;
+      if (!r.ok) { e.target.textContent = 'Try again'; $('.hint').textContent = r.d.error || 'Could not join right now.'; $('.hint').style.color = 'var(--s2)'; return; }
+      state.joined = r.d;
+      await save().catch(() => {});
     }
     go(after('team'));
   };
@@ -259,79 +261,144 @@ function done() {
   };
 }
 
-function pairing() {
+async function pairing() {
   $('#steps').hidden = true;
-  $('#app').innerHTML = `<section class="screen center">
-    <div class="ring full"><div>${logo(36)}</div></div>
-    <h1>Turn on Puddle?</h1>
-    <p class="hint">It shows how you use your coding agents on this Mac.</p>
-    <p class="hint" id="err" style="color:var(--s2)"></p>
-    <div class="go"><button class="next" id="next" type="button">Turn on</button></div>
-    <button class="linkish" id="notnow" type="button">Not now</button>
-  </section>`;
-  $('#notnow').onclick = () => { history.replaceState(null, '', MODE === 'app' ? '/?app' : '/'); native('close_main'); };
-  $('#next').onclick = async (e) => {
-    e.target.disabled = true; e.target.textContent = 'Connecting…';
-    const r = await fetch('/api/pair', { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle': '1' }, body: JSON.stringify({ code: params.get('pair'), url: params.get('url') }) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) { $('#err').textContent = d.error || 'Something went wrong.'; e.target.disabled = false; e.target.textContent = 'Get a new link'; e.target.onclick = () => native('connect'); return; }
-    history.replaceState(null, '', MODE === 'app' ? '/?app' : '/');
-    $('#app').innerHTML = `<section class="screen center"><div class="ring full"><div><span class="big-check" aria-hidden="true"></span></div></div>
-      <h1>Connected</h1><p class="hint">${esc(d.email)}${d.invite ? ` · next: ${esc(d.invite.team.name)}` : ''}</p></section>`;
-    setTimeout(() => { state.scan = null; go('scan'); }, 1100);
+  const ask = { code: params.get('pair'), url: params.get('url'), nonce: params.get('nonce') || null };
+  history.replaceState(null, '', MODE === 'app' ? '/?app' : '/');
+  const say = (h1, email, btn, run) => {
+    signing(`<h1>${h1}</h1>
+    ${email ? `<p class="hint"><b id="account">${esc(email)}</b></p>` : ''}
+    ${btn ? `<button class="next" id="next" type="button">${btn}</button>` : ''}
+    <button class="linkish" id="notnow" type="button">${btn ? 'Not now' : 'Close'}</button>`, ' brief');
+    $('#notnow').onclick = () => native('close_main');
+    if (btn) $('#next').onclick = run;
   };
+  const refused = (d) => (d.start ? (d.current ? say('Already connected', d.current) : say('Turn on Puddle?', '', 'Continue in browser', () => native('connect'))) : 'current' in d ? say('Sign out first', d.current, 'Settings', () => native('open_settings')) : say('Can’t connect'));
+  const { ok, d } = await inTime(post('/api/pair/info', ask));
+  if (!ok) return refused(d);
+  say('Turn on Puddle?', d.email, 'Turn on', async (e) => {
+    const r = await press(e.target, 'Connecting…', () => post('/api/pair', ask));
+    if (!r) return;
+    if (!r.ok) return refused(r.d);
+    const { d } = r;
+    signing(`${DONE}<h1>Connected</h1><p class="hint"><b>${esc(d.email)}</b></p>${d.invite ? `<p class="hint">Next: ${esc(d.invite.team.name)}</p>` : ''}`, ' done');
+    setTimeout(() => { state.scan = null; go('scan'); }, 1100);
+  });
 }
 
-const post = (u, body) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle': '1' }, body: JSON.stringify(body) })
-  .then(async (r) => ({ ok: r.ok, d: await r.json().catch(() => ({})) }));
+const LIMIT = 20_000, WRONG = 'Something went wrong.', SILENT = { ok: false, status: 0, d: {} };
+const answered = async (r) => ({ ok: r.ok, status: r.status, d: await r.json().catch((e) => { if (r.ok) throw e; return {}; }) });
+const get = (u) => fetch(u, { signal: AbortSignal.timeout(LIMIT) }).then(answered);
+const post = (u, body) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle': '1' }, body: JSON.stringify(body), signal: AbortSignal.timeout(3 * LIMIT) }).then(answered);
+const inTime = (asked) => new Promise((ok) => { const t = setTimeout(ok, LIMIT, SILENT); asked.catch(() => SILENT).then((r) => { clearTimeout(t); ok(r); }); });
+async function press(el, text, ask) {
+  if (el.disabled) return null;
+  const back = working(el, text), r = await inTime(ask());
+  if (!el.isConnected) return null;
+  back();
+  return r;
+}
+const holds = new WeakMap();
+const working = (el, text) => {
+  const label = el.textContent;
+  el.textContent = text; el.disabled = true; el.setAttribute('aria-busy', 'true');
+  return () => { el.textContent = label; el.disabled = false; el.removeAttribute('aria-busy'); };
+};
+const wrong = (input, text) => { $('#err').textContent = text; input?.setAttribute('aria-invalid', String(Boolean(text))); };
+function hold(el, s) {
+  clearInterval(holds.get(el)); if (!s) { if (holds.delete(el)) { delete el.dataset.wait; el.disabled = false; } return; }
+  const end = Date.now() + s * 1000;
+  const tick = () => {
+    const left = Math.ceil((end - Date.now()) / 1000);
+    if (left <= 0) { clearInterval(holds.get(el)); holds.delete(el); delete el.dataset.wait; el.disabled = false; return; }
+    el.dataset.wait = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`; el.disabled = true;
+  };
+  holds.set(el, setInterval(tick, 250)); tick();
+}
 function connectFirst(prefill = '') {
   $('#steps').hidden = true;
-  $('#app').innerHTML = `<section class="screen tiles connect">
-    <div class="lbl">Welcome</div>
-    <h1>Sign in to Puddle</h1>
-    <p class="hint" id="hint">We email you a 6-digit code. No password.</p>
-    <form id="f" class="ask"><input id="email" type="email" autocomplete="email" placeholder="Your email" aria-label="Your email" value="${esc(prefill)}" required>
+  signing(`<h1>Sign in</h1>
+    <p class="hint" id="hint">We'll email you a 6-digit code.</p>
+    <form id="f"><input id="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" enterkeyhint="send" placeholder="Your email" aria-label="Your email" aria-describedby="err" value="${esc(prefill)}" required>
+      <p class="err" id="err" role="alert"></p>
       <button class="next" id="next">Send code</button>
-      <button class="linkish" id="solo" type="button">Use without an account</button></form>
-  </section>`;
+      <button class="linkish" id="solo" type="button">Use without an account</button></form>`);
   $('#email').focus();
+  $('#email').oninput = () => wrong($('#email'), '');
   $('#f').onsubmit = async (e) => {
-    e.preventDefault();
-    const email = $('#email').value.trim(); $('#next').disabled = true; $('#next').textContent = 'Sending…';
-    const { ok, d } = await post('/api/signin/code', { email });
-    if (!ok) { $('#hint').textContent = d.error || 'Something went wrong.'; $('#hint').style.color = 'var(--s2)'; $('#next').disabled = false; $('#next').textContent = 'Send code'; return; }
-    codeScreen(d.email, d.devCode);
+    e.preventDefault(); if ($('#next').disabled) return;
+    wrong($('#email'), '');
+    const email = $('#email').value.trim(), r = await press($('#next'), 'Sending…', () => post('/api/signin/code', { email }));
+    if (!r) return;
+    const { ok, d } = r;
+    if (!ok) { if (d.wait) hold($('#next'), d.retryIn); else wrong($('#email'), d.error || WRONG); $('#email').focus(); return; }
+    codeScreen(d.email, d.devCode, d.retryIn);
   };
   $('#solo').onclick = () => { state.solo = true; go('scan'); };
 }
-function codeScreen(email, devCode) {
-  $('#app').innerHTML = `<section class="screen tiles">
-    <div class="lbl">Sign in</div>
-    <h1>Check your email</h1>
-    <p class="hint" id="hint">Type the code we sent to <b>${esc(email)}</b>.</p>
-    <form id="f" class="ask fill"><label class="cells">${'<i></i>'.repeat(6)}<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" aria-label="6-digit code" value="${esc(devCode || '')}" required></label>
+const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+const signedInAs = (email) => inTime(get('/api/status')).then(({ ok, d }) => ok && d.connected && same(d.email, email));
+async function already(email) {
+  if (!(await signedInAs(email))) return null;
+  const { d } = await inTime(get('/api/invite'));
+  return { ok: true, status: 200, d: { email, invite: d?.real && d.team ? { team: { name: d.team } } : null } };
+}
+async function undoSignIn(email) {
+  if (!(await signedInAs(email))) return;
+  await post('/api/signout');
+  if (state.link) await post('/api/invite/use', { link: state.link });
+  if (state.solo && state.scan) await save();
+}
+const digits = (text) => text.replace(/\D/g, '').slice(0, 6);
+function codeScreen(email, devCode, retryIn) {
+  signing(`<h1>Enter your code</h1>
+    <p class="hint" id="hint">Sent to <b>${esc(email)}</b></p>
+    <form id="f"><label class="cells">${'<i></i>'.repeat(6)}<input id="code" inputmode="numeric" autocomplete="one-time-code" enterkeyhint="go" aria-label="6-digit code" aria-describedby="hint err" value="${esc(devCode || '')}" required></label>
+      <p class="err" id="err" role="alert"></p>
       <button class="next" id="next">Sign in</button>
-      <div class="links"><button class="linkish" id="again" type="button">Send a new code</button><button class="linkish" id="other" type="button">Use another email</button></div></form>
-  </section>`;
+      <div class="two"><button class="linkish" id="again" type="button">Send a new code</button><button class="linkish" id="other" type="button">Use another email</button></div></form>`);
   const input = $('#code'), cells = [...document.querySelectorAll('.cells i')];
+  const tries = [];
+  let shown = '', over = false;
   const paint = () => {
-    const d = input.value.replace(/\D/g, '').slice(0, 6);
+    const d = shown = digits(input.value);
+    if (input.value !== d) input.value = d;
     cells.forEach((c, i) => { c.classList.toggle('on', i < d.length); c.classList.toggle('at', i === d.length); c.textContent = d[i] || ''; });
   };
-  paint(); input.focus();
+  paint(); input.focus(); hold($('#again'), retryIn);
   const submit = async () => {
-    const code = input.value.replace(/\D/g, ''); if (code.length !== 6) return;
-    $('#next').disabled = true; $('#next').textContent = 'Signing in…';
-    const { ok, d } = await post('/api/signin/verify', { email, code });
-    if (!ok) { $('#hint').textContent = d.error || 'Something went wrong.'; $('#hint').style.color = 'var(--s2)'; $('#next').disabled = false; $('#next').textContent = 'Sign in'; input.select(); return; }
-    $('#app').innerHTML = `<section class="screen tiles center"><div class="ring full"><div><span class="big-check" aria-hidden="true"></span></div></div>
-      <h1>Signed in</h1><p class="hint">${esc(d.email)}${d.invite ? ` · next: ${esc(d.invite.team.name)}` : state.after === 'team' ? ' · next: your team' : ''}</p></section>`;
+    const code = shown; if (code.length !== 6 || $('#next').disabled) return;
+    wrong(input, '');
+    const asked = Promise.resolve(state.leaving).then(() => post('/api/signin/verify', { email, code })).catch(() => SILENT).then(async (r) => (r.ok || r.d.wait ? r : (await already(email)) || r));
+    tries.push(asked); asked.then((r) => { if (r.ok) signedIn(r.d); });
+    const r = await press($('#next'), 'Signing in…', () => asked);
+    if (!r || r.ok) return;
+    if (!r.d.wait) wrong(input, r.d.error || WRONG);
+    hold($('#next'), r.d.retryIn); input.focus(); input.select();
+  };
+  const signedIn = (d) => {
+    if (over) return; over = true;
+    signing(`${DONE}<h1>Signed in</h1><p class="hint"><b>${esc(d.email)}</b></p>${d.invite ? `<p class="hint">Next: ${esc(d.invite.team.name)}</p>` : state.after === 'team' ? '<p class="hint">Next: your team</p>' : ''}`, ' done');
     setTimeout(() => { if (state.after === 'team' && !d.invite) { location.href = meUrl('/go?to=' + encodeURIComponent('/team/new')); return; } state.scan = null; go('scan'); }, 1100);
   };
-  input.oninput = () => { paint(); if (input.value.replace(/\D/g, '').length === 6) submit(); };
+  const typed = (how) => { const was = shown; paint(); wrong(input, ''); if (shown.length === 6 && (shown !== was || how !== 'insertText')) submit(); };
+  input.oninput = (e) => typed(e.inputType);
+  input.onpaste = (e) => { const d = digits(e.clipboardData?.getData('text') || ''); if (d.length < 6) return; e.preventDefault(); input.value = d; typed('insertFromPaste'); };
   $('#f').onsubmit = (e) => { e.preventDefault(); submit(); };
-  $('#again').onclick = async () => { const { ok, d } = await post('/api/signin/code', { email }); $('#hint').textContent = ok ? 'New code sent.' : d.error || 'Something went wrong.'; if (ok && d.devCode) { input.value = d.devCode; paint(); } };
-  $('#other').onclick = () => connectFirst(email);
+  $('#again').onclick = async () => {
+    wrong(input, '');
+    const r = await press($('#again'), 'Sending…', () => post('/api/signin/code', { email }));
+    if (!r) return;
+    const { ok, d } = r;
+    hold($('#again'), d.retryIn);
+    if (ok) { $('#hint').innerHTML = `New code sent to <b>${esc(email)}</b>`; input.value = d.devCode || ''; paint(); } else if (!d.wait) wrong(null, d.error || WRONG);
+    input.focus();
+  };
+  $('#other').onclick = () => {
+    over = true;
+    if (tries.length) state.leaving = Promise.all([state.leaving, ...tries]).then(([, ...all]) => (all.some((r) => r.ok) ? undoSignIn(email) : null)).catch(() => {});
+    connectFirst(email);
+  };
 }
 
 function moveFirst() {
@@ -355,7 +422,7 @@ function handOff(sharing = false) {
   $('#app').innerHTML = `<section class="screen center${orange ? ' allset handoff' : ''}">
     <div class="ring full"><div>${orange ? '<svg viewBox="0 0 52 52" width="42" height="42" aria-hidden="true"><path class="check done" d="M14 27l8 8 16-18"/></svg>' : logo(36)}</div></div>
     <h1>${sharing ? 'Opening Me' : 'Here’s you'}</h1>
-    <p class="hint">${sharing ? 'Make your link there. Nothing is shared until you say so.' : 'Opening your dashboard. Puddle stays in the menu bar: click ✱ any time.'}</p>
+    <p class="hint">${sharing ? 'Make your link there.' : 'Opening your dashboard. Puddle stays in the menu bar: click ✱ any time.'}</p>
     ${orange ? '<div class="wait-dots" aria-hidden="true"><i></i><i></i><i></i></div>' : ''}
   </section>`;
   if (orange) setTimeout(() => {
@@ -383,15 +450,27 @@ function sure(btn, text) {
   return false;
 }
 
-async function joinTeam(link, fail = () => {}) {
-  const r = await fetch('/api/invite/use', { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle': '1' }, body: JSON.stringify({ link }) });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) return fail(d.error || 'That invite didn\'t work.');
-  if (r.status === 202) { connectFirst(); const h = $('#hint'); if (h) h.textContent = 'Sign in to join the team that invited you. We email you a 6-digit code.';
+async function useInvite(link) {
+  const r = await post('/api/invite/use', { link });
+  if (!r.ok || r.status === 202) return r;
+  if (!state.scan) await load(); else await loadInvite();
+  return state.invite?.real ? r : { ...r, ok: false };
+}
+function joinTeam(link, r, fail) {
+  if (!r.ok) return fail(r.d.error || (r.status ? 'That invite didn\'t work.' : WRONG));
+  if (r.status === 202) { state.link = link; connectFirst(); $('h1').textContent = 'Sign in to join your team';
     const solo = $('#solo'); solo.textContent = 'Not now'; solo.onclick = () => { location.href = `http://127.0.0.1:${Number(location.port) + 1}/mac`; };
     return; }
-  if (!state.scan) await load(); else await loadInvite();
-  if (state.invite?.real) go('team'); else fail('That invite didn\'t work.');
+  go('team');
+}
+async function openInvite(link) {
+  $('#steps').hidden = true;
+  signing('<h1>Joining…</h1>', ' brief');
+  for (let wait = 1000; ; wait = Math.min(wait * 2, 30_000)) {
+    const r = await inTime(useInvite(link));
+    if (r.status) return joinTeam(link, r, (m) => { location.href = `http://127.0.0.1:${Number(location.port) + 1}/mac?err=${encodeURIComponent(m)}`; });
+    await new Promise((ok) => setTimeout(ok, wait));
+  }
 }
 
 const realAccounts = () => state.scan.accounts.filter((a) => Object.keys(a.surfaces || {}).length);
@@ -406,30 +485,29 @@ function toggle(e, map) {
 }
 
 document.addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (g) go(g.dataset.go); });
-$('#sim-invite').onchange = async (e) => {
-  state.simInvite = e.target.checked;
-  if (!state.simInvite) state.team = {};
-  await loadInvite(); go(state.step === 'team' && !state.invite ? 'done' : state.step);
-};
 const meUrl = (path) => `http://127.0.0.1:${Number(location.port) + 1}${path}`;
 async function teamIntro() {
   $('#steps').hidden = true;
   const st = await fetch('/api/status').then((r) => r.json()).catch(() => ({}));
   if (st.connected) { location.href = meUrl('/go?to=' + encodeURIComponent('/team/new')); return; }
-  $('#app').innerHTML = `<section class="screen center">
-    <div class="ring full"><div>${logo(36)}</div></div>
-    <h1>Build with your team</h1>
-    <p class="hint">See who's working with their agents right now, on which project, and who's close to a limit. Everyone's prompts and code stay on their own Mac.</p>
-    <div class="signin"><div class="go"><button class="next" id="start" type="button">Start a team</button></div></div>
-    <form id="j" class="signin"><input id="link" type="url" inputmode="url" placeholder="Or paste an invite link" aria-label="Invite link" autocomplete="off">
-      <div class="go"><button class="next ghost" id="join" hidden>Join</button></div></form>
-    <p class="hint small" id="err" style="color:var(--s2)"></p>
-    <p class="hint small">Free during the beta.</p>
-    <button class="linkish" id="back" type="button">Not now</button>
-  </section>`;
+  signing(`<h1>Build with your team</h1>
+    <p class="hint">See who's working right now, on which project, and who's close to a limit. Free during the beta.</p>
+    <button class="next" id="start" type="button">Start a team</button>
+    <form id="j" class="join"><input id="link" type="url" inputmode="url" enterkeyhint="go" placeholder="Invite link" aria-label="Invite link" aria-describedby="err" autocomplete="off" spellcheck="false">
+      <button class="next soft" id="join" disabled>Join</button></form>
+    <p class="err" id="err" role="alert"></p>
+    <button class="linkish" id="back" type="button">Not now</button>`, ' brief');
   const link = $('#link');
-  link.oninput = () => { $('#join').hidden = !link.value.trim(); };
-  $('#j').onsubmit = (e) => { e.preventDefault(); const v = link.value.trim(); if (v) joinTeam(v, (m) => { $('#err').textContent = m; }); };
+  const join = $('#join'), ready = () => { if (!join.hasAttribute('aria-busy')) join.disabled = !link.value.trim(); };
+  link.oninput = () => { ready(); wrong(link, ''); };
+  $('#j').onsubmit = async (e) => {
+    e.preventDefault();
+    const v = link.value.trim(); if (!v || join.disabled) return;
+    wrong(link, '');
+    const r = await press(join, 'Joining…', () => useInvite(v));
+    if (!r) return;
+    ready(); joinTeam(v, r, (m) => wrong(link, m));
+  };
   $('#start').onclick = () => {
     state.after = 'team'; connectFirst();
     $('h1').textContent = 'Sign in to start a team';
@@ -473,7 +551,7 @@ function removeScreen() {
       $('#app').innerHTML = `<section class="screen center">
         <div class="ring full"><div><span class="big-check" aria-hidden="true"></span></div></div>
         <h1>Puddle is removed</h1>
-        <p class="hint">${forget.history ? 'Its history on this Mac is deleted too.' : 'Your history on this Mac stays, in case you come back.'}</p>
+        <p class="hint">${forget.history ? 'Its history on this Mac is deleted too.' : 'Your history on this Mac stays.'}</p>
       </section>`;
       setTimeout(() => native('uninstall_finish'), 2400);
     };
@@ -495,9 +573,8 @@ async function resetOnboarding() {
   Object.assign(state, { scan: null, team: {}, track: {}, teamRows: null, nudged: new Set() });
   go('scan');
 }
-$('#restart').onclick = resetOnboarding;
 
-if (params.has('join')) { const code = params.get('join'); history.replaceState(null, '', '/?app'); load().then(() => joinTeam(code, (m) => { location.href = `http://127.0.0.1:${Number(location.port) + 1}/mac?err=${encodeURIComponent(m)}`; })); }
+if (params.has('join')) { const code = params.get('join'); history.replaceState(null, '', '/?app'); openInvite(code); }
 else if (params.has('pair')) pairing();
 else if (params.has('move')) { history.replaceState(null, '', '/?app'); moveFirst(); }
 else if (params.has('remove')) { history.replaceState(null, '', MODE === 'app' ? '/?app' : '/'); removeScreen(); }

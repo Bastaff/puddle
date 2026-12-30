@@ -10,7 +10,7 @@
 .sh-preview { position: relative; border-radius: var(--r); padding: 12px 14px 14px; background: var(--cal0); color: var(--ink); display: flex; flex-direction: column; gap: 10px; overflow: hidden; transition: background .5s; }
 .sh-preview.on { color: #fff; background: var(--s2); box-shadow: 0 10px 26px color-mix(in srgb, var(--s2) 35%, transparent); animation: sh-lit .6s cubic-bezier(.3, 1.4, .5, 1); }
 @keyframes sh-lit { 0% { transform: scale(.97); } 60% { transform: scale(1.015); } }
-.sh-addr { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); background: var(--surface); border-radius: 999px; padding: 4px 10px; align-self: flex-start; max-width: 100%; }
+.sh-addr { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); background: var(--surface); border-radius: calc(8px * var(--sq)); padding: 4px 10px; align-self: flex-start; max-width: 100%; }
 .sh-addr span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sh-live { width: 7px; height: 7px; flex: none; border-radius: 50%; corner-shape: round; background: var(--axis); }
 .sh-preview.on .sh-addr { color: #fff; background: rgba(255, 255, 255, .18); }

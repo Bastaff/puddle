@@ -18,4 +18,5 @@ export const dataDir = (home, env = process.env) => {
 };
 
 export const fromPuddle = (req) => (req.headers['x-puddle'] ?? req.headers['x-joule']) === '1';
+export const localHost = (req) => { const h = String(req.headers.host || '').toLowerCase(), port = req.socket?.localPort; return Boolean(port) && (h === `127.0.0.1:${port}` || h === `localhost:${port}`); };
 export const prefetching = (req) => (req.headers['x-puddle-prefetch'] ?? req.headers['x-joule-prefetch']) === '1';

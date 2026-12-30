@@ -1,7 +1,11 @@
 import { grouped, num, byUser, people } from './count.js';
+import { ask, sorted } from './ask.js';
+
+export const SUMS = { from: 'errors', by: { kind: 'kind', label: 'label' }, sum: { n: 'n', errs: 'errs' }, max: { last_ts: 'last_ts', last_err: 'last_err' } };
 
 export default {
   name: 'errors',
+  uses: ['errors'],
   version: 2,
   consumes: ['api_error', 'hook_execution_complete', 'compaction'],
   columns: { org: 'TEXT', kind: 'TEXT', label: 'TEXT', n: 'BIG', errs: 'BIG', last_ts: 'BIG', last_err: 'BIG' },
@@ -12,8 +16,7 @@ export default {
     return null;
   }, (e) => { const bad = e.name === 'hook_execution_complete' && Number(e.a.num_non_blocking_error) > 0; return { n: 1, errs: bad ? 1 : 0, last_ts: e.ts, last_err: bad ? e.ts : null }; }, { max: ['last_ts', 'last_err'] }),
   async read(S, q) {
-    const w = q.where('c');
-    const rows = await S.all(`SELECT c.user_key, kind, label, SUM(n) n, SUM(errs) errs, MAX(last_ts) last_ts, MAX(last_err) last_err FROM ${q.table} c WHERE ${w.sql} GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, w.params);
+    const rows = sorted(await ask(S, q, SUMS), 'kind', 'label');
     return { people: people(byUser(rows), (list) => ({
       apiErrors: Object.fromEntries(list.filter((r) => r.kind === 'api' && r.label != null).map((r) => [r.label, num(r.n)])),
       apiLast: Object.fromEntries(list.filter((r) => r.kind === 'api' && r.label != null).map((r) => [r.label, num(r.last_ts) || null])),

@@ -5,6 +5,7 @@ import tools, { catOf } from '../collector/cards/tools.js';
 import features from '../collector/cards/features.js';
 import work from '../collector/cards/work.js';
 import flags from '../collector/cards/flags.js';
+import { workRows } from './work-rows.js';
 
 const ev = (name, more = {}, a = {}) => ({ name, ts: 1000, a, ...more });
 const sum = (rows, k) => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
@@ -88,7 +89,7 @@ test('work rows share the clock time of parallel conversations and add up to Whe
     { session_id: 'c', q: 1_800_000, agent: 12, last: 1_800_300 },
   ];
   const wqu = [{ user_key: 'u', q: 0, agent: 15 }, { user_key: 'u', q: 900_000, agent: 14 }, { user_key: 'u', q: 1_800_000, agent: 12 }];
-  const S = { all: async (sql) => (sql.includes('FROM work_qu') ? wqu : sql.includes('FROM work_q') ? wq : sql.includes('session_contexts') ? sessions : sessions.map(({ user_key, session_id }) => ({ user_key, session_id }))) };
+  const S = workRows({ sessions, quarters: wq, clock: wqu });
   const out = await work.read(S, q());
   const total = out.projectTime.reduce((s, p) => s + p.minutes, 0), clock = sum(wqu, 'agent');
   assert.ok(Math.abs(total - clock) <= out.projectTime.length, `${total} vs ${clock}`);

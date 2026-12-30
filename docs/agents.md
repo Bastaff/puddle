@@ -23,7 +23,7 @@ export default {
   id: 'my-agent',                       // the same id as in the catalogue
   detect(home, env) → { installs: [{ kind, path }], homes: [{ dir, account, telemetry }], managed: boolean },
   context(home, env, homes) → { extraAccounts: [{ account, dir }], ... },   // anything sessions() needs
-  sessions(home, since, ctx, { titles }) → [{ id, tool, account, cwd, repo?, times: [ms], prompts, surface, title, titleSource }],
+  sessions(home, since, ctx, { titles }) → [{ id, tool, account, cwd, repo?, active: makeActive().since(since), surface, title, titleSource }],
   plans?(userHome, now, sessions) → [{ agent, org, five_pct, five_reset, week_pct, week_reset, month_pct, month_reset, ts }],
   place?(cwd) → { key, type, label } | null,   // a kind of place only this agent makes (Codex's quick chats)
   blindSpot?: 'My agent cloud runs',           // work this Mac can't see
@@ -72,3 +72,12 @@ export default {
 - `npm test`. The contract test must pass with the new fixture.
 - Puddle Dev (`npm run dev:app`) with the agent installed: its sessions show up in Me, with the right kind of work.
 - Nothing new is stored or sent that [DATA.md](../DATA.md) doesn't list: tool calls keep their name only, never their input or output.
+
+## Skills folders
+Where each agent reads skills from. Puddle installs its `puddle-report` skill for Claude Code, Codex and Antigravity (`companion/skills.js`).
+
+| Agent | Skills folder |
+|---|---|
+| Claude Code | `~/.claude/skills` |
+| Codex | `~/.codex/skills` |
+| Antigravity | `~/.gemini/config/skills` |

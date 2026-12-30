@@ -108,14 +108,14 @@ test('an aborted view stops: nothing is delivered and nothing is asked again', a
   assert.equal(asked.models, 1);
 });
 
-test('when every card fails, or the list of people fails, the view fails as a whole as before', async () => {
+test('when every card fails, or the list of people fails, the view fails as a whole', async () => {
   const all = Object.fromEntries(TEAM.map((n) => [n, { left: 9, how: building }]));
   await assert.rejects(load(server(all).get, TEAM, 'q', { live: () => true, got: () => {} }), /503/);
   await assert.rejects(load(server({ people: { left: 9, how: building } }).get, TEAM, 'q', { live: () => true, got: () => {} }), /503/);
   await later(600_000);
 });
 
-test('without a way to deliver late cards (a prefetch), any failure fails the view as before', async () => {
+test('without a way to deliver late cards (a prefetch), any failure fails the view', async () => {
   const { get, asked } = server({ models: { left: 9, how: building } });
   await assert.rejects(load(get, TEAM, 'q'), /503/);
   await later(600_000);

@@ -144,7 +144,7 @@ export async function pfRefresh(T, ids) {
 const pfInsert = (cond) => `INSERT INTO prompt_facts (prompt_id, user_key, session_id, ups, t, up_max, ans_max)
   SELECT r.prompt_id, r.user_key, MIN(r.session_id), SUM(CASE WHEN xs.session_id IS NULL THEN r.up ELSE 0 END),
     MIN(CASE WHEN xs.session_id IS NULL AND r.up > 0 THEN r.up_min END), MAX(CASE WHEN xs.session_id IS NULL AND r.up > 0 THEN r.up_min END),
-    (SELECT MAX(q.ans_max) FROM prompt_rollup q WHERE q.prompt_id = r.prompt_id)
+    (SELECT MAX(q.ans_max) FROM prompt_rollup q WHERE q.prompt_id = r.prompt_id AND q.user_key IS NOT DISTINCT FROM r.user_key)
   FROM prompt_rollup r LEFT JOIN excluded_sessions xs ON xs.session_id = r.session_id WHERE ${cond} GROUP BY r.prompt_id, r.user_key`;
 export const promptIdsOf = async (T, cond, params) => (await T.all(`SELECT DISTINCT prompt_id FROM prompt_rollup WHERE ${cond}`, params)).map((r) => r.prompt_id);
 

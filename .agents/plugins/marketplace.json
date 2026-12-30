@@ -3,6 +3,6 @@
   "owner": { "name": "Puddle" },
   "plugins": [
     { "name": "puddle", "source": { "source": "local", "path": "./plugin" }, "policy": { "installation": "AVAILABLE" }, "category": "Productivity",
-      "description": "Private usage dashboard for Claude Code and Codex — counts and lengths only, never prompts." }
+      "description": "Private usage dashboard for Claude Code and Codex." }
   ]
 }

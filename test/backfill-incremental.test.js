@@ -14,7 +14,7 @@ function transcript(seed = 1) {
     for (let k = 0; k < 6; k++) {
       const rid = `req_${p}_${k}`, tu = `tu_${p}_${k}`;
       out.push({ type: 'assistant', sessionId: sid, requestId: rid, timestamp: iso((t += 300)), message: { model: 'claude-sonnet-5-5', content: [{ type: 'thinking' }], usage: { input_tokens: 3, output_tokens: 5 } } });
-      out.push({ type: 'assistant', sessionId: sid, requestId: rid, timestamp: iso((t += 300)), message: { model: 'claude-sonnet-5-5', content: [{ type: 'tool_use', id: tu, name: k % 2 ? 'Bash' : 'Edit', input: { command: 'secret' } }], usage: { input_tokens: 3, output_tokens: 40 + k, cache_read_input_tokens: 1000 * k } } });
+      out.push({ type: 'assistant', sessionId: sid, requestId: rid, timestamp: iso((t += 300)), message: { model: 'claude-sonnet-5-5', content: [{ type: 'tool_use', id: tu, name: k % 2 ? 'Bash' : 'Edit', input: k % 2 ? { command: 'secret' } : { old_string: 'a\nb', new_string: 'a\n' + 'c\n'.repeat(k + 1) } }], usage: { input_tokens: 3, output_tokens: 40 + k, cache_read_input_tokens: 1000 * k } } });
       if (rnd() < 0.3) out.push({ type: 'cost-state', sessionId: sid, totalLinesAdded: p * 10 + k, totalLinesRemoved: p + k });
       out.push({ type: 'user', sessionId: sid, promptId: pid, timestamp: iso((t += 400)), permissionDecision: { decision: rnd() < 0.9 ? 'accept' : 'reject', source: rnd() < 0.5 ? 'config' : 'user_temporary' },
         message: { content: [{ type: 'tool_result', tool_use_id: tu, is_error: rnd() < 0.1, content: 'out '.repeat(Math.floor(rnd() * 200)) }] } });
@@ -41,6 +41,7 @@ test('a log read in pieces gives exactly what reading it whole gives', async () 
     fs.writeFileSync(whole.file, text); whole.bf.run();
     const want = rows(whole.store);
     assert.ok(want.length > 500, 'the log gives plenty of rows');
+    assert.ok(want.filter((r) => r.name === 'code_lines').length > 80, 'and lines for its edits');
 
     for (const seed of [1, 2, 3]) {
       const inc = await reader(dirs[dirs.push(fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-inc-b-'))) - 1]);
@@ -127,8 +128,8 @@ test('a full re-read in short slices finishes logs bigger than one piece, and gi
 
     const sliced = await make({ chunk: 4096 });
     let st, slices = 0;
-    const real = Date.now; let tick = 0;
-    Date.now = () => real() + (tick += 1);
+    const real = Date.now, began = real(); let tick = 0;
+    Date.now = () => began + (tick += 1);
     try { do { st = sliced.bf.run({ full: slices === 0, budgetMs: 12 }); slices++; } while (st.more && slices < 4000); } finally { Date.now = real; }
     assert.ok(!st.more, `the re-read ends (stopped after ${slices} slices)`);
     for (let i = 0; i < 400; i++) sliced.bf.run();
@@ -149,8 +150,8 @@ test('a re-read for a newer reader that is cut off by a restart carries on after
     const want = rows(first.store);
     assert.equal(first.bf.run().bytesRead, 0, 'everything is read');
     first.store.db.prepare("UPDATE meta SET value = '1' WHERE key = 'backfill_version'").run();
-    const real = Date.now; let tick = 0, read = 0;
-    Date.now = () => real() + (tick += 1);
+    const real = Date.now, began = real(); let tick = 0, read = 0;
+    Date.now = () => began + (tick += 1);
     try {
       read += first.bf.run({ budgetMs: 12 }).bytesRead;
       first.store.close();

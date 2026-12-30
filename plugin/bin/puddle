@@ -29,6 +29,23 @@ merge() {
   else die "needs node, python3 or macOS to edit settings"; fi
 }
 
+report() {
+  if command -v node >/dev/null 2>&1; then node "$HERE/report.cjs" "$@"
+  elif [ -x "$HERE/../../../../MacOS/node" ]; then "$HERE/../../../../MacOS/node" "$HERE/report.cjs" "$@"
+  elif command -v python3 >/dev/null 2>&1 && python3 -c 'import json' >/dev/null 2>&1; then python3 "$HERE/report.py" "$@"
+  else die "needs node or python3 to save a report"; fi
+}
+helper() {
+  n="$(command -v node 2>/dev/null || true)"; [ -n "$n" ] || n="$HERE/../../../../MacOS/node"
+  [ -x "$n" ] || die "$1 needs Node.js, which isn't on this Mac: use the steps by hand in the skill"
+  f="$HERE/$1.cjs"; shift
+  "$n" "$f" "$@"
+}
+me_port() {
+  if [ -n "${PUDDLE_PORT:-}" ]; then printf '%s' "$((PUDDLE_PORT + 1))"
+  else case "$PUDDLE_DIR" in *-dev) printf '4611' ;; *) printf '4601' ;; esac; fi
+}
+
 post() {
   if [ -n "${3:-}" ]; then
     curl -fsS -m 10 -X POST -H 'content-type: application/json' -H "authorization: Bearer $3" --data "$2" "$1"
@@ -89,10 +106,12 @@ login() {
 }
 
 claude_on() {
+  umask 077
   t="$1"
   attrs="user.timezone=$(urlenc "$(timezone)"),user.country=$(country)"
   env="{\"PUDDLE\":\"puddle:$PUDDLE_URL\",\"CLAUDE_CODE_ENABLE_TELEMETRY\":\"1\",\"OTEL_LOGS_EXPORTER\":\"otlp\",\"OTEL_METRICS_EXPORTER\":\"otlp\",\"OTEL_EXPORTER_OTLP_PROTOCOL\":\"http/json\",\"OTEL_EXPORTER_OTLP_ENDPOINT\":\"${PUDDLE_INGEST:-$PUDDLE_URL}\",\"OTEL_EXPORTER_OTLP_HEADERS\":\"Authorization=Bearer ${PUDDLE_INGEST_TOKEN:-$t}\",\"OTEL_METRIC_EXPORT_INTERVAL\":\"10000\",\"OTEL_LOGS_EXPORT_INTERVAL\":\"5000\",\"OTEL_METRICS_INCLUDE_VERSION\":\"true\",\"OTEL_METRICS_INCLUDE_REPOSITORY\":\"1\",\"OTEL_LOG_USER_PROMPTS\":\"0\",\"OTEL_LOG_ASSISTANT_RESPONSES\":\"0\",\"OTEL_RESOURCE_ATTRIBUTES\":\"$attrs\"}"
   mkdir -p "$(dirname "$CLAUDE_SETTINGS")"
+  chmod 600 "$PUDDLE_DIR/claude-settings.backup" 2>/dev/null || true
   out="$(merge on "$CLAUDE_SETTINGS" "$PUDDLE_DIR/claude-settings.backup" "$env")"
   case "$out" in
     *PUDDLE3:*) say "  Claude Code: skipped — it already sends usage to ${out#*PUDDLE3:}. Turn that off first, then run \`puddle setup\` again."; return 1 ;;
@@ -100,12 +119,13 @@ claude_on() {
   statusline_on
   say "  Claude Code: connected (restart it to start sharing)."
 }
-claude_forget() { rm -f "$PUDDLE_DIR/claude-settings.backup" "$PUDDLE_DIR/statusline-prev.json" "$PUDDLE_DIR/statusline-prev.sh" "$PUDDLE_DIR/statusline.sh"; }
+claude_forget() { rm -f "$PUDDLE_DIR/claude-settings.backup" "$PUDDLE_DIR/claude-settings.backup.env" "$PUDDLE_DIR/statusline-prev.json" "$PUDDLE_DIR/statusline-prev.sh" "$PUDDLE_DIR/statusline.sh"; }
 claude_off() {
+  umask 077
   [ -f "$CLAUDE_SETTINGS" ] || { claude_forget; return 0; }
   grep -qE '"(PUDDLE|JOULE)"|/\.(puddle|joule)(-dev)?/statusline' "$CLAUDE_SETTINGS" || { claude_forget; return 0; }
   statusline_off
-  merge off "$CLAUDE_SETTINGS" "$PUDDLE_DIR/claude-settings.backup" "$KEYS" >/dev/null && say "  Claude Code: disconnected."
+  merge off "$CLAUDE_SETTINGS" "$PUDDLE_DIR/claude-settings.backup" "$KEYS" >/dev/null && { rm -f "$PUDDLE_DIR/claude-settings.backup.env"; say "  Claude Code: disconnected."; }
 }
 
 statusline_on() {
@@ -118,7 +138,6 @@ statusline_on() {
     printf 'N="%s"; S="%s"\n' "$node_bin" "$HERE/statusline.cjs"
     printf 'export PUDDLE_DIR="%s"\n' "$PUDDLE_DIR"
     printf 'if [ -x "$N" ] && [ -f "$S" ]; then exec "$N" "$S"; fi\n'
-    printf "# Puddle isn't here any more: your own status line, or nothing\n"
     printf 'if [ -f "$PUDDLE_DIR/statusline-prev.sh" ]; then exec /bin/sh "$PUDDLE_DIR/statusline-prev.sh"; fi\n'
     printf 'cat >/dev/null\n'
   } > "$w"
@@ -130,36 +149,64 @@ statusline_off() {
   rm -f "$PUDDLE_DIR/statusline.sh"
 }
 
-codex_strip() {
-  [ -f "$CODEX_CONFIG" ] || return 0
-  awk -v b="$BEGIN" -v e="$END" -v ob="$OLD_BEGIN" -v oe="$OLD_END" '$0==b||$0==ob{skip=1;next} $0==e||$0==oe{skip=0;next} !skip' "$CODEX_CONFIG" > "$CODEX_CONFIG.puddle-tmp" && mv "$CODEX_CONFIG.puddle-tmp" "$CODEX_CONFIG"
+codex_marked() { grep -qF "$BEGIN" "$CODEX_CONFIG" || grep -qF "$OLD_BEGIN" "$CODEX_CONFIG"; }
+codex_part() {
+  awk -v part="$1" -v b="$BEGIN" -v e="$END" -v ob="$OLD_BEGIN" -v oe="$OLD_END" '
+    function out(p, s) { if (p == part) print s }
+    function flush(p, i) { for (i = 1; i <= n; i++) out(p, held[i]); n = 0 }
+    { l = $0; sub(/\r$/, "", l) }
+    l == b || l == ob { marked = 1; next }
+    l == e || l == oe { next }
+    !marked { out("rest", $0); next }
+    l ~ /^[ \t]*\[/ { flush("rest"); otel = l ~ /^[ \t]*\[[ \t]*otel[ \t]*\][ \t]*(#.*)?$/; if (!otel) out("rest", $0); next }
+    !otel { out("rest", $0); next }
+    l ~ /^[ \t]*(#.*)?$/ { held[++n] = $0; next }
+    l ~ /^[ \t]*exporter[ \t]*=.*Bearer (jl|pl)_/ { next }
+    l ~ /^[ \t]*log_user_prompt[ \t]*=/ { prompt = $0; next }
+    { if (l ~ /^[ \t]*exporter[ \t]*[=.]/) theirs = 1; flush("otel"); out("otel", $0) }
+    END { flush("rest"); if (theirs && prompt != "") out("otel", prompt) }' "$CODEX_CONFIG"
 }
-codex_on() {
-  t="$1"
-  mkdir -p "$CODEX_HOME"
-  [ -f "$CODEX_CONFIG" ] || { : > "$CODEX_CONFIG"; : > "$PUDDLE_DIR/codex-config.created"; }
-  if grep -qF "$BEGIN" "$CODEX_CONFIG" || grep -qF "$OLD_BEGIN" "$CODEX_CONFIG"; then
-    codex_strip
-  else
-    if grep -Eq '^[[:space:]]*\[otel\]|^[[:space:]]*otel[[:space:]]*=' "$CODEX_CONFIG"; then
-      say "  Codex: skipped — config.toml already has an [otel] section. Remove it first, then run \`puddle setup\` again."; return 1
-    fi
-    cp "$CODEX_CONFIG" "$PUDDLE_DIR/codex-config.backup"
-  fi
-  {
-    [ -s "$CODEX_CONFIG" ] && [ "$(tail -c 1 "$CODEX_CONFIG" | od -An -c | tr -d ' ')" != '\n' ] && printf '\n'
+codex_save() {
+  f="$CODEX_CONFIG"
+  while [ -L "$f" ]; do l="$(readlink "$f")"; case "$l" in /*) f="$l" ;; *) f="$(dirname "$f")/$l" ;; esac; done
+  cp -p "$f" "$f.puddle-tmp" && "$@" > "$f.puddle-tmp" && mv -f "$f.puddle-tmp" "$f" && return 0
+  rm -f "$f.puddle-tmp"; say "  Codex: skipped — config.toml can't be changed."; return 1
+}
+codex_theirs() { codex_part rest && { [ -z "$otel" ] || printf '[otel]\n%s\n' "$otel"; }; }
+codex_ours() {
+  codex_part rest && {
     printf '%s\n' "$BEGIN"
     printf '[otel]\n'
     printf 'exporter = { otlp-http = { endpoint = "%s/v1/logs", protocol = "json", headers = { "authorization" = "Bearer %s" } } }\n' "${PUDDLE_INGEST:-$PUDDLE_URL}" "${PUDDLE_INGEST_TOKEN:-$t}"
     printf 'log_user_prompt = false\n'
     printf '%s\n' "$END"
-  } >> "$CODEX_CONFIG"
+    [ -z "$otel" ] || printf '%s\n' "$otel"
+  }
+}
+codex_strip() {
+  [ -f "$CODEX_CONFIG" ] || return 0
+  otel="$(codex_part otel)" && codex_save codex_theirs
+}
+codex_on() {
+  umask 077
+  t="$1"
+  mkdir -p "$CODEX_HOME"
+  [ -f "$CODEX_CONFIG" ] || { : > "$CODEX_CONFIG"; : > "$PUDDLE_DIR/codex-config.created"; }
+  otel="$(codex_part otel)" || return 1
+  if codex_part rest | grep -Eq '^[[:space:]]*\[[[:space:]]*otel[[:space:]]*(\]|\.[[:space:]]*exporter[[:space:]]*[].])|^[[:space:]]*otel[[:space:]]*[=.]' || printf '%s\n' "$otel" | grep -Eq '^[[:space:]]*exporter[[:space:]]*[=.]'; then
+    if codex_marked; then codex_strip; fi
+    say "  Codex: skipped — config.toml already has an [otel] section. Remove it first, then run \`puddle setup\` again."; return 1
+  fi
+  if ! codex_marked; then cp "$CODEX_CONFIG" "$PUDDLE_DIR/codex-config.backup"; fi
+  chmod 600 "$PUDDLE_DIR/codex-config.backup" 2>/dev/null || true
+  codex_save codex_ours || return 1
   say "  Codex: connected (restart Codex to start sharing)."
 }
 codex_off() {
+  umask 077
   [ -f "$CODEX_CONFIG" ] || { rm -f "$PUDDLE_DIR/codex-config.backup" "$PUDDLE_DIR/codex-config.created"; return 0; }
-  grep -qF "$BEGIN" "$CODEX_CONFIG" || grep -qF "$OLD_BEGIN" "$CODEX_CONFIG" || { rm -f "$PUDDLE_DIR/codex-config.backup" "$PUDDLE_DIR/codex-config.created"; return 0; }
-  codex_strip
+  codex_marked || { rm -f "$PUDDLE_DIR/codex-config.backup" "$PUDDLE_DIR/codex-config.created"; return 0; }
+  codex_strip || return 0
   if [ -f "$PUDDLE_DIR/codex-config.backup" ]; then
     if cmp -s "$CODEX_CONFIG" "$PUDDLE_DIR/codex-config.backup" || [ "$(cat "$CODEX_CONFIG")" = "$(cat "$PUDDLE_DIR/codex-config.backup")" ]; then
       cp "$PUDDLE_DIR/codex-config.backup" "$CODEX_CONFIG"
@@ -171,6 +218,7 @@ codex_off() {
 }
 
 cmd_setup() {
+  umask 077
   command -v curl >/dev/null 2>&1 || die "needs curl"
   say "Puddle shares how you use Claude Code and Codex — counts, token totals, tool names,"
   say "timings, prompt lengths and repo names — with your own Puddle dashboard."
@@ -200,9 +248,17 @@ cmd_status() {
   case "$(claude_mark)" in puddle:*|joule:*) say "Claude Code: connected" ;; *) say "Claude Code: not connected" ;; esac
   if [ -f "$CODEX_CONFIG" ] && { grep -qF "$BEGIN" "$CODEX_CONFIG" || grep -qF "$OLD_BEGIN" "$CODEX_CONFIG"; }; then say "Codex: connected"; else say "Codex: not connected"; fi
 }
+skills_off() {
+  case "$PUDDLE_DIR" in *-dev) n=puddle-report-dev ;; *) n=puddle-report ;; esac
+  for d in "$(dirname "$CLAUDE_SETTINGS")/skills" "$CODEX_HOME/skills" "$HOME/.gemini/config/skills"; do
+    grep -qx '  managed-by: puddle' "$d/$n/SKILL.md" 2>/dev/null || continue
+    rm -f "$d/$n/SKILL.md"; rmdir "$d/$n" 2>/dev/null || true
+  done
+}
 cmd_off() {
   claude_off
   codex_off
+  skills_off
   t="$(token 2>/dev/null || true)"
   [ -n "$t" ] && post "$(cat "$PUDDLE_DIR/url" 2>/dev/null || printf '%s' "$PUDDLE_URL")/api/token/revoke" '{}' "$t" >/dev/null 2>&1 || true
   rm -f "$PUDDLE_DIR/token" "$PUDDLE_DIR/url"
@@ -216,6 +272,11 @@ cmd_hook() {
   cwd="$(printf '%s' "$input" | field cwd)"
   src="$(printf '%s' "$input" | field source)"
   [ -n "$sid" ] || exit 0
+  if [ "$agent" = claude-code ]; then
+    [ -d "${CLAUDE_PROJECT_DIR:-}" ] && cwd="$CLAUDE_PROJECT_DIR"
+    own="$(git -C "$cwd" rev-parse --absolute-git-dir 2>/dev/null || true)"
+    case "$own" in */.git/worktrees/*) cwd="${own%/.git/worktrees/*}" ;; esac
+  fi
   repo="$(git -C "$cwd" remote get-url origin 2>/dev/null | sed -E 's#//[^@/]*@#//#; s#\.git$##' || true)"
   folder="$(basename "$cwd" 2>/dev/null || true)"
   esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
@@ -241,6 +302,11 @@ case "${1:-setup}" in
   status) cmd_status ;;
   off|leave) cmd_off ;;
   hook) shift; cmd_hook "$@" ;;
+  report-submit) report submit "$PUDDLE_DIR" "$(me_port)" ;;
+  report-last) report last "$PUDDLE_DIR" ;;
+  report-tags) report tags "$PUDDLE_DIR" ;;
+  report-gather|report-facts) c="$1"; shift; helper "$c" "$PUDDLE_DIR" "$@" ;;
+  report-visuals) shift; helper report-visuals "$@" ;;
   statusline) if [ -n "$(token || true)" ] && [ -f "$CLAUDE_SETTINGS" ]; then case "$(claude_mark)" in puddle:*|joule:*) statusline_on ;; esac; fi ;;
-  *) say "usage: puddle setup | status | off" ;;
+  *) say "usage: puddle setup | status | off | report-last | report-tags | report-gather | report-facts <folder> | report-visuals <folder> | report-submit" ;;
 esac

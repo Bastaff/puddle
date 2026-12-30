@@ -52,7 +52,7 @@ A growing share of your work now happens inside autonomous agent sessions, yet m
 - **Catch friction early** — Surface broken tools, retry loops, and approval bottlenecks before they waste an afternoon.
 - **Stay ahead of plan limits** — Watch your 5-hour and weekly usage windows with live reset countdowns so you never get cut off mid-task.
 - **Optional: Record work time more accurately**
-- **Private by design** — Only counts, timings, tool and model names, and the names that tell your work apart (project folders, repos and conversation titles) are recorded. Your code, commands, and prompts are ignored on read and never leave your Mac. Audited in [DATA.md](DATA.md).
+- **Private by design** — Only counts, timings, tool and model names, and the names that tell your work apart (project folders, repos and conversation titles) are recorded. Your code, commands, and prompts are ignored on read and never leave your Mac. Listed in full in [DATA.md](DATA.md).
 - **Solo or with a team** — Works completely locally by default. Sign in only if you want to share a live public profile or give your team visibility into active work and shared limits.
 
 ## Install
@@ -157,8 +157,12 @@ nothing from other sites. The details are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contributing
 
-Bug reports and new agents are very welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Security issues go through
-[SECURITY.md](SECURITY.md), not the issue tracker.
+Bug reports and new agents are very welcome: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Security
+
+- What leaves the Mac: [DATA.md](DATA.md).
+- Report a vulnerability: [SECURITY.md](SECURITY.md), not the issue tracker.
 
 ## License
 

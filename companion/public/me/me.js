@@ -13,23 +13,31 @@ function sure(btn, text) {
 const { esc } = globalThis.PuddleFmt;
 
 let signIn = null;
-fetch('/api/site-nav').then((r) => r.json()).then((d) => {
+PuddleAsk.get('/api/site-nav').then(({ data: d }) => {
   signIn = d.signedOut ? d.signIn || null : null;
   if (d.signedOut && !d.signIn) { const b = $('#share-live'); b?.setAttribute('aria-disabled', 'true'); b?.setAttribute('title', 'Share live needs Puddle\u2019s website, which this copy is built without'); }
   globalThis.PuddleBar?.nav(d);
 }).catch(() => {});
 mountPerson($('#pv'), {
-  api: ({ from, to, tz }) => `/api/person?from=${from}&to=${to}&tz=${tz}`,
-  card: (name, { from, to, tz }) => `/api/card/${name}?from=${from}&to=${to}&tz=${tz}`,
+  api: globalThis.PuddleFirst.site.api,
+  card: globalThis.PuddleFirst.site.card,
   stream: '/api/stream',
   you: true,
   work: globalThis.PuddleWorkSite,
+  releases: '/api/reports/index',
   links: {
     work: (range) => PuddleWorkSite.href({ range, from: 'Me' }),
   },
 });
 
 const clock = (min) => `${Math.floor(min / 60)}:${String(Math.round(min % 60)).padStart(2, '0')}`;
+const LIMIT = 20_000, UNKNOWN = 'Something went wrong.';
+const askShare = (action, body = {}) => fetch('/api/share', { ...(action ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle': '1' }, body: JSON.stringify({ action, ...body }) } : {}), signal: AbortSignal.timeout(LIMIT) })
+  .then(async (r) => ({ ok: r.ok, status: r.headers.get('www-authenticate') === 'Puddle' ? 0 : r.status, j: await r.json().catch((e) => { if (r.ok) throw e; return {}; }) })).catch(() => ({ ok: false, status: 0, j: { error: "Couldn't reach Puddle" } }));
+const findSignIn = async () => {
+  const d = await fetch('/api/site-nav', { signal: AbortSignal.timeout(LIMIT) }).then((r) => r.json()).catch(() => ({}));
+  signIn = d.signedOut && !d.signIn ? null : d.signIn || `http://127.0.0.1:${Number(location.port) - 1}/?app&team`;
+};
 const COPY_IC = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"/></svg>';
 const R = (x, y, w, h, c, r = 2, o = 1) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" style="fill:${c}"${o < 1 ? ` opacity="${o}"` : ''}/>`;
 const MINI = {
@@ -44,6 +52,7 @@ const MINI = {
 };
 for (const k in MINI) MINI[k] = `<svg viewBox="0 0 100 44" preserveAspectRatio="xMidYMid meet">${MINI[k]}</svg>`;
 async function shareLive() {
+  if ($('.share-sheet')) return;
   const d = document.createElement('dialog'); d.className = 'sheet share-sheet';
   let today = '–', week = '–';
   fetch(`/api/today?tz=${-new Date().getTimezoneOffset()}`).then((r) => r.json()).then((t) => {
@@ -55,7 +64,7 @@ async function shareLive() {
   const on = () => SHARE_PARTS.filter((x) => show?.[x.id]);
   const preview = (url) => `<div class="sh-preview${url ? ' on' : ''}">
       <div class="sh-addr"><span class="sh-live" aria-hidden="true"></span><span>${url ? esc(url.replace(/^https?:\/\//, '')) : 'Your page, once you share'}</span></div>
-      ${!show || show.today ? `<div class="sh-nums"><div><small>Today</small><b>${today}<small>h</small></b></div><div><small>This week</small><b>${week}<small>h</small></b></div></div>` : ''}
+      ${!show || show.today ? `<div class="sh-nums"><div><small>Today</small><b>${today}<small>h</small></b></div><div><small>7D</small><b>${week}<small>h</small></b></div></div>` : ''}
       <div class="sh-what">${show ? (on().length ? `${on().length} ${on().length === 1 ? 'card' : 'cards'} from Me, live` : 'Nothing yet: pick what it shows below') : 'Your time with agents, live'}</div>
     </div>`;
   const lineField = () => (show ? `<label class="sh-line"><h3>Under your name</h3>
@@ -78,23 +87,45 @@ async function shareLive() {
     <div class="sh-line sh-else"><h3>Elsewhere</h3>${LINKS.map(([k, t, ph]) => `<label class="sh-at"><span>${t}</span><input data-link="${k}" maxlength="200" value="${esc(r.links?.[k] || '')}" placeholder="${ph}" autocomplete="off" spellcheck="false"></label>`).join('')}
       <small>Shown on your page as links to you.</small></div>`;
   };
-  const paint = (r, err) => {
+  const spot = (e) => (e.id ? `#${e.id}` : ['a', 'part', 'work', 'link'].filter((k) => k in e.dataset).map((k) => `[data-${k}="${e.dataset[k]}"]`)[0]);
+  const paint = (r, err, note = '') => {
+    const at = d.contains(document.activeElement) && spot(document.activeElement);
     d.innerHTML = `<header><h2>Share live</h2><button class="icon-btn" data-close aria-label="Close">✕</button></header>` + (err === 'signin'
-      ? preview(null) + (signIn ? `<a class="sh-go" href="${esc(signIn)}">Sign in to share</a><p class="sh-small">Sharing needs a free account. We email you a code, no password.</p>`
+      ? preview(null) + (signIn ? `<a class="sh-go" href="${esc(signIn)}">Sign in to share</a><p class="sh-small">Sharing needs a free account. We email you a code.</p>`
         : '<p class="sh-small">Sharing needs Puddle’s website, which this copy is built without.</p>')
-      : err ? `<p class="sh-err">${esc(err)}</p>`
       : preview(r.url) + lineField() + picker() + (r.url
         ? `<div class="sh-link"><code>${esc(r.url)}</code><button class="sh-copy" data-a="copy">${COPY_IC}<span>Copy</span></button></div>
            ${nameField(r)}
            <div class="sh-more"><a href="${esc(r.url)}" target="_blank" rel="noopener">Open</a><button data-a="off" class="sh-off">Turn off</button></div>`
-        : `<button class="sh-go" data-a="on">Start sharing</button><p class="sh-small">You can turn it off any time; the link stops working at once.</p>`));
+        : `<button class="sh-go" data-a="on">Start sharing</button><p class="sh-small">You can turn it off any time; the link stops working at once.</p>`) + (note ? `<p class="sh-err" role="alert">${esc(note)}</p>` : ''));
     d.querySelector('[data-close]').onclick = () => d.close();
+    if (at) d.querySelector(at)?.focus({ preventScroll: true });
     example();
   };
-  document.body.append(d); d.showModal(); d.addEventListener('close', () => d.remove());
-  const call = async (action, body = {}) => { const r = await fetch('/api/share', action ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-puddle': '1' }, body: JSON.stringify({ action, ...body }) } : {}); const j = await r.json().catch(() => ({}));
-    if (r.ok) { cur = j; show = j.show && 'today' in j.show ? j.show : null; url = j.url || null; line = typeof j.line === 'string' ? j.line : ''; auto = j.auto || ''; return action === 'line' ? null : paint(j); } return paint(null, r.status === 401 ? 'signin' : j.error || 'Something went wrong.'); };
+  d.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.stopPropagation(); });
+  document.body.append(d); d.showModal();
+  d.addEventListener('close', () => { d.remove(); [$('#share-live'), $('#you-btn'), $('#more-btn')].find((b) => b?.offsetParent)?.focus(); });
   let url = null;
+  const take = (j) => { cur = j; show = j.show && 'today' in j.show ? j.show : null; url = j.url || null; line = typeof j.line === 'string' ? j.line : ''; auto = j.auto || ''; };
+  const call = async (action, body = {}) => {
+    const { ok, status, j } = await askShare(action, body);
+    if (!d.isConnected) return;
+    if (ok) { take(j); if (action !== 'line') paint(j); return; }
+    if (status === 401) { await findSignIn(); return paint(null, 'signin'); }
+    take(cur);
+    if (action !== 'line') return paint(cur, null, j.error || UNKNOWN);
+    const s = d.querySelector('.sh-line small'); if (s) s.textContent = j.error || UNKNOWN;
+  };
+  const start = async () => {
+    for (let wait = 1000; d.isConnected; wait = Math.min(wait * 2, 30_000)) {
+      const { ok, status, j } = await askShare(null);
+      if (!d.isConnected) return;
+      if (ok) { take(j); return paint(j); }
+      if (status === 401 || status === 404) { await findSignIn(); return paint(null, 'signin'); }
+      const go = d.querySelector('.sh-go'); if (go) go.textContent = 'Reconnecting…';
+      await new Promise((done) => setTimeout(done, wait));
+    }
+  };
   d.addEventListener('click', async (e) => {
     const part = e.target.closest('[data-part]'); if (!part || !show) return;
     show = { ...show, [part.dataset.part]: !show[part.dataset.part] };
@@ -112,6 +143,7 @@ async function shareLive() {
     const b = e.target.closest('[data-a]'); if (!b) return;
     if (b.dataset.a === 'copy') { await navigator.clipboard.writeText(d.querySelector('.sh-link code').textContent).catch(() => {}); b.classList.add('done'); b.querySelector('span').textContent = 'Copied'; return; }
     if (b.dataset.a === 'off' && !sure(b, 'Click again to turn off')) return;
+    b.disabled = true; b.setAttribute('aria-busy', 'true'); b.textContent = b.dataset.a === 'on' ? 'Starting…' : 'Turning off…';
     await call(b.dataset.a);
   });
   let lineTimer = 0;
@@ -141,8 +173,9 @@ async function shareLive() {
   });
   d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target.id === 'sh-handle' || e.target.matches('[data-link]'))) { e.preventDefault(); e.target.blur(); } });
   d.addEventListener('click', (e) => { const b = e.target.closest('[data-use]'); if (!b) return; d.querySelector('#sh-handle').value = b.dataset.use; setHandle(b.dataset.use); });
-  paint({ url: null }); d.querySelector('.sh-go')?.setAttribute('disabled', '');
-  await call(null);
+  paint({ url: null });
+  const go = d.querySelector('.sh-go'); go.disabled = true; go.setAttribute('aria-busy', 'true');
+  await start();
 }
 document.getElementById('share-live')?.addEventListener('click', shareLive);
 fetch('/api/share-next').then((r) => r.json()).then((d) => { if (d.open) shareLive(); }).catch(() => {});

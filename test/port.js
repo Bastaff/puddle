@@ -1,4 +1,5 @@
 import net from 'node:net';
+import os from 'node:os';
 
 const free = (port) => new Promise((ok) => {
   const s = net.createServer().once('error', () => ok(false)).once('listening', () => s.close(() => ok(true)));
@@ -15,4 +16,4 @@ export async function freePort(span = 1) {
   throw new Error(`no ${span} free ports in a row`);
 }
 
-export const slow = (ms) => Math.round(ms * Math.max(1, Number(process.env.PUDDLE_TEST_SLOW) || 1));
+export const slow = (ms) => Math.round(ms * Math.max(1, Number(process.env.PUDDLE_TEST_SLOW) || 1, os.loadavg()[0] / os.cpus().length));

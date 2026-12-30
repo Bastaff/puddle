@@ -4,7 +4,7 @@ import { sessionSegments, workTime, resolveHuman, presenceIntervals } from '../c
 
 const M = 60_000, T0 = Date.parse('2026-11-25T09:00:00Z');
 const at = (min) => T0 + min * M;
-const prompt = (min) => ({ name: 'user_prompt', ts: at(min) });
+const prompt = (min) => ({ name: 'user_prompt', ts: at(min), acted: true });
 const step = (min, extra = {}) => ({ name: 'api_request', ts: at(min), ...extra });
 const busy = (from, to, every = 1) => { const out = []; for (let m = from; m <= to; m += every) out.push(step(m)); return out; };
 const run = (sessions, presence = null) => workTime(resolveHuman(Object.entries(sessions).flatMap(([session, { ev, scripted }]) => sessionSegments(ev, { scripted }).map((s) => ({ ...s, session }))), presence));
@@ -126,15 +126,15 @@ test('background subagents: their own requests count, not the instant the tool c
 });
 
 test('automatic turns are not the person: notifications, teammates and scripts add no human time', () => {
-  const ev = [prompt(0), ...busy(1, 5), { name: 'user_prompt', ts: at(20), source: 'notification' }, ...busy(21, 25), { name: 'user_prompt', ts: at(40), source: 'peer' }, step(41)];
+  const ev = [prompt(0), ...busy(1, 5), { name: 'user_prompt', ts: at(20), acted: false }, ...busy(21, 25), { name: 'user_prompt', ts: at(40), acted: false }, step(41)];
   const t = run({ a: { ev } });
   assert.equal(t.you, 5, 'only the typed prompt');
-  const typed = run({ a: { ev: ev.map((e) => (e.source ? { ...e, source: 'typed' } : e)) } });
+  const typed = run({ a: { ev: ev.map((e) => (e.acted === false ? { ...e, acted: true } : e)) } });
   assert.equal(typed.you, 15);
 });
 
 test('a prompt queued while the agent works counts from when it was sent; an interrupt is an action', () => {
-  const ev = [prompt(0), ...busy(1, 10), { name: 'user_prompt', ts: at(12), queued: 4 * M }, step(13)];
+  const ev = [prompt(0), ...busy(1, 10), { name: 'user_prompt', ts: at(12), acted: true, queued: 4 * M }, step(13)];
   const t = run({ a: { ev } }, minutes(-10, 20));
   assert.equal(t.you, 5 + 0, 'sent at minute 8, while the agent was still answering');
   const stop = run({ a: { ev: [prompt(0), ...busy(1, 10), { name: 'interrupt', ts: at(14) }] } });
@@ -161,4 +161,40 @@ test('one call left open across a night counts at most 30 minutes; long runs wit
   assert.equal(run({ a: { ev: [prompt(0), { name: 'turn', ts: at(600), dur: 600 * M }] } }).agent, 30);
   assert.equal(run({ a: { ev: [prompt(0), step(1), { name: 'tool_result', tool: 'Bash', ts: at(11), dur: 10 * M }, step(12)] } }).agent, 12, 'a 10-minute command keeps all 10');
   assert.equal(run({ a: { ev: [prompt(0), step(2), { name: 'tool_result', tool: 'Agent', ts: at(92), dur: 90 * M }, step(95)] } }).agent, 95, 'a 90-minute subagent still counts');
+});
+
+test('the hours of a day add up to the day: rounded once, not once an hour', () => {
+  const at = Date.parse('2026-12-09T09:00:00Z'), you = [[50.4, 65.4], [110.4, 121.2], [175.2, 184.6]].map(([a, b], i) => ({ kind: 'you', session: `s${i}`, a: at + a * 60_000, b: at + b * 60_000 }));
+  const t = workTime(you);
+  assert.equal(t.you, 35);
+  assert.equal(t.days[0].you, 35);
+  assert.equal(t.hours.reduce((n, h) => n + h.you, 0), 35);
+  assert.ok(t.hours.every((h) => Number.isInteger(h.you) && h.you >= 0));
+});
+
+const spanOf = (text, from = 0) => presenceIntervals([...text].map((c, i) => ({ minute: at(from + i), present: { x: 1, o: 0, d: -1 }[c] })).filter((r) => r.present != null));
+const inMin = (list) => list.map(([a, b]) => [(a - T0) / M, (b - T0) / M]);
+test('a pause closed by a touch within 5 untouched minutes is present; longer, dark, unknown or never closed is not', () => {
+  assert.deepEqual(inMin(spanOf('xooooox').present), [[0, 7]], 'exactly 5');
+  assert.deepEqual(inMin(spanOf('xooooox').still), [[1, 6]]);
+  assert.deepEqual(inMin(spanOf('xoooooox').present), [[0, 1], [7, 8]], '6');
+  assert.deepEqual(inMin(spanOf('xodox').present), [[0, 1], [4, 5]], 'a dark minute breaks it');
+  assert.deepEqual(inMin(spanOf('xo ox').present), [[0, 1], [4, 5]], 'an unknown minute breaks it');
+  assert.deepEqual(inMin(spanOf('xooo').present), [[0, 1]], 'never closed');
+  assert.deepEqual(inMin(spanOf('ooox').present), [[3, 4]], 'never opened');
+  assert.deepEqual(inMin(spanOf('xoxoooooox').present), [[0, 3], [9, 10]], 'each pause on its own');
+  assert.deepEqual(inMin(spanOf('xoox', 13).present), [[13, 17]], 'across a quarter hour');
+  assert.deepEqual(inMin(spanOf('xoox', 15 * 60 - 2).present), [[898, 902]], 'across midnight');
+  const mixed = [...'xddx'].map((c, i) => ({ minute: at(i), present: c === 'x' ? 1 : -1 }));
+  assert.deepEqual(inMin(presenceIntervals([...mixed, { minute: at(1), present: 0 }, { minute: at(2), present: 1 }]).present), [[0, 4]], 'the best of two rows for one minute counts');
+});
+
+test('a pause and the 5 minutes without readings never count one minute twice', () => {
+  const ev = [prompt(0), ...busy(1, 5), prompt(20), step(21)], rows = (text, from) => [...text].map((c, i) => ({ minute: at(from + i), present: c === 'x' ? 1 : 0 }));
+  const you = (r) => run({ a: { ev } }, presenceIntervals(r)).you - 5;
+  assert.equal(you([]), 5);
+  assert.equal(you(rows('xooox', 15)), 5, 'the same 5 minutes, known');
+  assert.equal(you(rows('xoox', 12)), 4 + 4, '4 known minutes, then 4 unknown before the prompt');
+  assert.equal(you(rows('xoox', 14)), 4 + 2);
+  assert.equal(run({ a: { ev }, b: { ev } }, presenceIntervals(rows('xooooox', 13))).you, 5 + 7, 'two conversations share the pause');
 });

@@ -1,5 +1,6 @@
 export default {
   name: 'people',
+  uses: [],
   reader: true,
   async read(S, q) {
     const users = q.members || (q.user ? [q.user] : null);

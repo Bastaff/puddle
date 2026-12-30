@@ -27,13 +27,14 @@
     return out;
   }
   const wait = (n) => Math.min(60_000, 1000 * 2 ** n);
+  const later = (fn, ms) => (globalThis.PuddleAsk && typeof document === 'object' ? PuddleAsk.later(fn, ms) : setTimeout(fn, ms));
   async function load(get, names, qs, late) {
-    const ask = (n) => get(`/api/card/${n}?${qs}`);
-    if (!late) return Promise.all(names.map(ask));
-    const got = await Promise.allSettled(names.map(ask)), rs = got.map((g) => (g.status === 'fulfilled' ? g.value : null));
+    const ask = (n, i) => get(`/api/card/${n}?${qs}`, i).then((r) => { late?.good?.set(n, r); return r; });
+    if (!late) return Promise.all(names.map((n) => ask(n)));
+    const got = await Promise.allSettled(names.map((n) => ask(n))), rs = got.map((g, i) => (g.status === 'fulfilled' ? g.value : late.good?.get(names[i]) ?? null));
     const no = names.filter((n, i) => got[i].status === 'rejected'), why = got.find((g) => g.status === 'rejected')?.reason;
     if (no.length === names.length || no.includes('people') || why?.name === 'AbortError') throw why;
-    const again = (n, i) => setTimeout(() => late.live() && ask(n).then((r) => { if (!late.live()) return; rs[names.indexOf(n)] = r; late.got(rs); }, (e) => e?.name !== 'AbortError' && again(n, i + 1)), wait(i));
+    const again = (n, i) => later(() => late.live() && ask(n, i).then((r) => { if (!late.live()) return; rs[names.indexOf(n)] = r; late.got(rs); }, (e) => e?.name !== 'AbortError' && again(n, i + 1)), wait(i));
     for (const n of no) again(n, 1);
     return rs;
   }

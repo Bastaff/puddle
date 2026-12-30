@@ -6,7 +6,7 @@ import path from 'node:path';
 import { makeCloud } from '../companion/cloud.js';
 
 test('session projects are sent again after signing in again, never twice within one sign-in', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'joule-resync-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-resync-'));
   const posted = [], requests = [];
   const fetchImpl = async (url, opts) => {
     const b = JSON.parse(opts.body), list = b.sessions || [b];
@@ -14,7 +14,7 @@ test('session projects are sent again after signing in again, never twice within
     return { status: 200, json: async () => ({ saved: list.length }) };
   };
   const cloud = makeCloud({ dir, env: {}, fetchImpl });
-  const signIn = (token) => { fs.writeFileSync(path.join(dir, 'url'), 'https://joule.test'); fs.writeFileSync(path.join(dir, 'token'), token); };
+  const signIn = (token) => { fs.writeFileSync(path.join(dir, 'url'), 'https://puddle.test'); fs.writeFileSync(path.join(dir, 'token'), token); };
   const scan = { accounts: [], sessions: [{ id: 's1', tool: 'claude-code', repo: 'github.com/acme/web', folder: 'web', end: Date.now() }, { id: 's2', tool: 'codex', folder: 'notes', end: Date.now() }] };
 
   fs.writeFileSync(path.join(dir, 'synced.json'), JSON.stringify({ s1: 'github.com/acme/web|web|', s2: 'undefined|notes|' }));
@@ -63,4 +63,37 @@ test('a Mac back after days away sends hundreds of sessions in a few batches, an
   const legacy = makeCloud({ dir: old, env: {}, fetchImpl: async (url, opts) => { const b = JSON.parse(opts.body); if (!b.session_id) return { status: 400, json: async () => ({ error: 'session_id required' }) }; one.push(b.session_id); return { status: 200, json: async () => ({}) }; } });
   assert.equal((await legacy.syncContexts({ accounts: [], sessions: sessions.slice(0, 5) })).sent, 5, 'an older website still gets every session');
   assert.deepEqual(one, ['d0', 'd1', 'd2', 'd3', 'd4']);
+});
+
+test('what was sent is kept as a short hash: an older plain list is rewritten without sending again, and forgotten after 90 days', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-synced-')), file = path.join(dir, 'synced.json'), realNow = Date.now;
+  try {
+    fs.writeFileSync(path.join(dir, 'url'), 'https://puddle.test'); fs.writeFileSync(path.join(dir, 'token'), 'key-1');
+    const posted = [];
+    const cloud = makeCloud({ dir, env: {}, fetchImpl: async (url, opts) => { const list = JSON.parse(opts.body).sessions; posted.push(...list.map((x) => x.session_id)); return { status: 200, json: async () => ({ saved: list.length, branch: true, rules: 1e9 }) }; } });
+    const signIn = cloud.signInKey(), session = (id, title) => ({ id, tool: 'claude-code', repo: 'github.com/acme/secret', folder: 'client', title, branch: 'fix/login', end: Date.now() });
+    const plain = (title) => `github.com/acme/secret|client|${title}|fix/login`;
+    fs.writeFileSync(file, JSON.stringify({ signIn, sent: { s1: plain('One'), s2: `~${plain('Two')}`, s3: plain('Old name'), gone: plain('Gone'), odd: 5, empty: null } }));
+    const scan = { accounts: [], sessions: [session('s1', 'One'), session('s2', 'Two'), session('s3', 'New name')] };
+    await cloud.syncContexts(scan);
+    assert.deepEqual(posted.sort(), ['s2', 's3'], 'the unsure one and the renamed one only');
+    const kept = () => JSON.parse(fs.readFileSync(file, 'utf8')).sent;
+    assert.deepEqual(Object.keys(kept()).sort(), ['gone', 's1', 's2', 's3']);
+    for (const v of Object.values(kept())) assert.match(v[0], /^[0-9a-f]{16}$/);
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /acme|client|login|One|name/);
+    assert.equal((await cloud.syncContexts(scan)).sent, 0);
+    Date.now = () => realNow() + 91 * 86400_000;
+    scan.sessions = [session('s1', 'One')];
+    assert.equal((await cloud.syncContexts(scan)).sent, 0, 'one still there is not sent again');
+    assert.deepEqual(Object.keys(kept()), ['s1'], 'one not seen for 90 days is dropped');
+    Date.now = realNow;
+    for (const bad of ['', '{', 'null', '5', '[]', JSON.stringify({ signIn, sent: 'x' }), JSON.stringify({ signIn, sent: { s1: [1, 2] } }), JSON.stringify({ signIn: 'other', sent: { s1: plain('One') } })]) {
+      fs.writeFileSync(file, bad);
+      assert.equal((await cloud.syncContexts(scan)).sent, 1, bad);
+      assert.deepEqual(Object.keys(kept()).includes('s1'), true, bad);
+    }
+    fs.writeFileSync(file, JSON.stringify({ signIn: 'other', sent: { s1: plain('One') } }));
+    await cloud.syncContexts({ accounts: [], sessions: [] });
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /acme/, 'an earlier sign-in leaves no names');
+  } finally { Date.now = realNow; fs.rmSync(dir, { recursive: true, force: true }); }
 });

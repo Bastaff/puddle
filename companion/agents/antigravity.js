@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJson, exists, cleanTitle, onPath, existing, uniqInstalls, walk, eachRecord } from './util.js';
-import { makeFollower } from '../../collector/lines.js';
+import { placedFollower } from '../places.js';
+import { makeActive } from '../active.js';
 import { antigravityConversations } from '../../collector/antigravity-backfill.js';
 
-const read = makeFollower(() => ({ rows: [] }));
+const read = placedFollower('antigravity', { start: () => ({ active: makeActive() }), pack: (s) => ({ active: s.active.steps() }), open: (x) => ({ active: makeActive(x.active) }) });
 
 const SURFACES = [
   ['antigravity-app', '.gemini/antigravity'],
@@ -48,7 +49,7 @@ export default {
   },
   context: () => ({ extraAccounts: [] }),
   place: (cwd) => (SURFACES.some(([, rel]) => cwd.endsWith('/' + rel)) ? { key: 'chats:antigravity', type: 'chats', label: 'Quick chats in Antigravity' } : null),
-  sessions(h, since) {
+  sessions(h, since, ctx) {
     const out = [];
     const summaries = antigravityConversations(h.dir);
     const brainDir = path.join(h.dir, 'brain');
@@ -66,26 +67,19 @@ export default {
         tool: 'antigravity',
         account: h.account,
         cwd: meta?.cwd || h.dir,
-        times: [],
-        prompts: 0,
+        active: null,
         surface: h.surface || 'antigravity-app',
         title: meta?.title ? cleanTitle(meta.title) : null,
         titleSource: meta?.title ? 'generated' : null,
       };
-      const { s: log, text } = read.follow(f, st);
-      eachRecord(text, (r) => {
+      const { s: log, more } = read.read(f, st, (text, log) => eachRecord(text, (r) => {
         const t = Date.parse(r.created_at);
         if (!t) return;
-        const isPrompt = r.type === 'USER_INPUT';
-        const isTurn = isPrompt || r.type === 'PLANNER_RESPONSE';
-        if (isTurn) log.rows.push([t, isPrompt]);
-      });
-      for (const [t, isPrompt] of log.rows) {
-        if (t < since) continue;
-        s.times.push(t);
-        if (isPrompt) s.prompts++;
-      }
-      if (s.cwd && s.times.length) out.push(s);
+        if (r.type === 'USER_INPUT' || r.type === 'PLANNER_RESPONSE') log.active.add(t);
+      }));
+      if (more) ctx.more = true;
+      s.active = log.active.since(since);
+      if (s.cwd && s.active) out.push(s);
     }
     return out;
   },

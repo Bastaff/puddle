@@ -11,7 +11,7 @@ import { makeMeAnswers } from '../companion/me-answers.js';
 
 const NOW = Date.parse('2026-12-09T15:30:00Z');
 const who = { 'user.account_uuid': 'u1', 'session.id': 's1' };
-const turn = (start, id, minutes) => [eventRow('user_prompt', Date.parse(start), { ...who, 'prompt.id': id, prompt_length: 20 }),
+const turn = (start, id, minutes) => [eventRow('user_prompt', Date.parse(start), { ...who, 'prompt.id': id, prompt_length: 20, 'prompt.source': 'typed' }),
   ...Array.from({ length: minutes }, (_, m) => eventRow('api_request', Date.parse(start) + (m + 1) * 60_000, { ...who, 'prompt.id': id, model: 'claude-sonnet-5-5', input_tokens: 10, output_tokens: 5 }))];
 const hours = (byHour) => Object.fromEntries(byHour.map((v, h) => [h, v]).filter(([, v]) => v));
 
@@ -22,30 +22,31 @@ async function withMac(fn) {
   try { await fn({ store, db, me: makeMeAnswers(db) }); } finally { db.close(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-test('the menu bar\'s today: agent minutes today, by the hour, and this week since Monday, in the person\'s own time zone', async () => {
+test('the menu bar\'s today: the person\'s own minutes today, by the hour, and the last 7 days, in the person\'s own time zone', async () => {
   await withMac(async ({ store, db, me }) => {
-    store.insertEvents([...turn('2026-12-06T10:00:00Z', 'sunday', 30), ...turn('2026-12-07T09:00:00Z', 'monday', 20), ...turn('2026-12-09T13:50:00Z', 'today', 40)]);
+    store.insertEvents([...turn('2026-12-02T10:00:00Z', 'older', 30), ...turn('2026-12-06T10:00:00Z', 'sunday', 30), ...turn('2026-12-07T09:00:00Z', 'monday', 20), ...turn('2026-12-09T13:50:00Z', 'today', 40)]);
     const keeper = makeCardKeeper(db);
     await keeper.catchUp(); await keeper.drain();
 
     const utc = await me.today({ tz: 0, now: NOW });
-    assert.equal(utc.person.today.minutes, 40, 'today is the 40 minutes worked today');
-    assert.deepEqual(hours(utc.byHour), { 13: 10, 14: 30 }, 'split over the hours they fell in');
-    assert.equal(utc.weekMinutes, 60, 'the week is Monday and today; last Sunday is not this week');
-    assert.equal(utc.activeSeconds, 40 * 60, 'the menu bar label counts the same minutes as the picture');
+    assert.equal(utc.person.today.minutes, 40, 'the agent\'s minutes stay apart');
+    assert.equal(utc.person.today.you, 5, 'one prompt is 5 minutes of the person\'s own time');
+    assert.deepEqual(hours(utc.byHour), { 13: 5 }, 'split over the hours they fell in');
+    assert.equal(utc.weekMinutes, 15, 'Sunday, Monday and today; a week ago is not in 7D');
+    assert.equal(utc.activeSeconds, 5 * 60, 'the menu bar label counts the same minutes as the picture');
     assert.equal(utc.person.now.lastTs, Date.parse('2026-12-09T14:30:00Z'), 'the last action, for working / away');
 
     const berlin = await me.today({ tz: 120, now: NOW });
-    assert.deepEqual(hours(berlin.byHour), { 15: 10, 16: 30 }, 'hours are local hours');
-    assert.equal(berlin.weekMinutes, 60);
+    assert.deepEqual(hours(berlin.byHour), { 15: 5 }, 'hours are local hours');
+    assert.equal(berlin.weekMinutes, 15);
 
     const honolulu = await me.today({ tz: -600, now: NOW });
-    assert.deepEqual(hours(honolulu.byHour), { 3: 10, 4: 30 });
-    assert.equal(honolulu.weekMinutes, 40, 'Monday 09:00 UTC is still Sunday there, so it is last week');
+    assert.deepEqual(hours(honolulu.byHour), { 3: 5 });
+    assert.equal(honolulu.weekMinutes, 15);
   });
 });
 
-test('today on a new day with nothing yet: zero, and still this week\'s earlier days', async () => {
+test('today on a new day with nothing yet: zero, and still the earlier days of 7D', async () => {
   await withMac(async ({ store, db, me }) => {
     store.insertEvents(turn('2026-12-07T09:00:00Z', 'monday', 20));
     const keeper = makeCardKeeper(db);
@@ -53,7 +54,7 @@ test('today on a new day with nothing yet: zero, and still this week\'s earlier 
     const t = await me.today({ tz: 0, now: NOW });
     assert.equal(t.person.today.minutes, 0);
     assert.deepEqual(hours(t.byHour), {});
-    assert.equal(t.weekMinutes, 20);
+    assert.equal(t.weekMinutes, 5);
   });
 });
 

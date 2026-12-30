@@ -4,6 +4,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { canonicalRepo } from '../collector/repo.js';
 import { scan, classifyClaude, classifyCodex, parseRemote, desktopAppDir } from '../companion/scan.js';
 
 const jwt = (claims) => ['e30', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'sig'].join('.');
@@ -29,7 +30,7 @@ test('git remotes group by owner and never keep credentials', () => {
 });
 
 test('scan: finds accounts, projects and loose spots on a fake machine', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'joule-scan-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-scan-'));
   try {
     const now = Date.now(), t = (min) => new Date(now - min * 60_000).toISOString();
     const repo = path.join(home, 'code', 'web');
@@ -85,10 +86,9 @@ test('scan: finds accounts, projects and loose spots on a fake machine', () => {
 
     const place = Object.fromEntries(r.places.map((p) => [p.key, p]));
     assert.deepEqual(place['github.com/acme'].repos, ['web'], 'the repo groups under its owner, not the scratch folder logged first');
-    assert.equal(place['github.com/acme'].prompts, 2, 'tool results and slash commands are not prompts');
+    assert.ok(!JSON.stringify(r).includes('"prompts"'), 'prompts are counted in one place, from the stored events');
     assert.equal(place['github.com/acme'].workShare, 1);
     assert.equal(place['dir:' + side].label, '~/side');
-    assert.equal(place.chats.prompts, 1, 'injected context is not a prompt');
     assert.equal(r.places.at(-1).key, 'chats', 'loose spots come last');
 
     assert.equal(r.sessions.length, 4);
@@ -97,6 +97,47 @@ test('scan: finds accounts, projects and loose spots on a fake machine', () => {
     assert.deepEqual(Object.fromEntries(r.sessions.map((x) => [x.id, x.branch])), { s1: 'fix/login', s2: null, s3: null, 'cx-1': 'dev' }, 'the latest named branch; HEAD is none');
     for (const s of r.sessions) assert.ok(Object.values(s.byDay).reduce((a, b) => a + b, 0) > 0);
     for (const id of ['claude-code', 'codex']) assert.ok(r.tools.find((t) => t.id === id)?.found, `${id} is found`);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('scan: a conversation belongs to the folder it was opened in', () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-scan-opened-')));
+  const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, stdio: 'ignore' });
+  try {
+    const now = Date.now(), t = (min) => new Date(now - min * 60_000).toISOString();
+    put(path.join(home, '.claude.json'), { oauthAccount: { organizationUuid: 'o1', organizationType: 'claude_max' } });
+    const parent = path.join(home, 'Parent'), sub = path.join(parent, 'code'), other = path.join(home, 'other');
+    const main = path.join(home, 'main'), wt = path.join(home, 'elsewhere', 'brave-hopper-1a2b'), gone = path.join(parent, '.claude/worktrees/calm-curie-3c4d');
+    const scratch = path.join(home, 'Library/Application Support/Claude/scratch');
+    for (const d of [sub, other, main, path.dirname(wt), scratch]) fs.mkdirSync(d, { recursive: true });
+    git(sub, 'init', '-q'); git(sub, 'remote', 'add', 'origin', 'git@github.com:Acme/sub.git');
+    git(main, 'init', '-q'); git(main, 'commit', '-q', '--allow-empty', '-m', 'x'); git(main, 'worktree', 'add', '-q', wt);
+    const slug = (d) => d.replace(/[^A-Za-z0-9]/g, '-');
+    const log = (id, dir, cwds, first = []) => put(path.join(home, '.claude/projects', dir, `${id}.jsonl`), jsonl([...first, ...cwds.map((cwd, i) => ({ type: i % 2 ? 'assistant' : 'user', cwd, sessionId: id, timestamp: t(60 - i), message: { role: 'user', content: 'x' } }))]));
+    log('parent', 'x', [parent, sub, sub, sub]);
+    log('slug', slug(parent), [sub, sub, parent, sub]);
+    log('meta', slug(sub), [sub, sub, sub]);
+    put(path.join(desktopAppDir(home), 'claude-code-sessions/a/o1/local_m.json'), { cliSessionId: 'meta', cwd: sub, originCwd: other });
+    log('worktree', slug(wt), [wt, wt]);
+    log('gone', slug(gone), [gone, sub]);
+    log('scratch', 'y', [other, sub, sub], [{ type: 'attachment', cwd: scratch, sessionId: 'scratch', timestamp: t(61) }]);
+    log('repo', slug(sub), [sub, other, other]);
+    const by = () => Object.fromEntries(scan({ home, env: { PATH: '' }, now }).sessions.map((s) => [s.id, s]));
+    const r = by(), name = (id) => [r[id].repo, r[id].folder];
+    assert.deepEqual(name('parent'), [null, 'Parent'], 'commands in a subfolder, and its remote, do not rename it');
+    assert.deepEqual(name('slug'), [null, 'Parent'], 'the cwd that names the log folder wins over the first turn');
+    assert.deepEqual(name('meta'), [null, 'other'], 'the app\'s own record wins');
+    assert.deepEqual(name('worktree'), [null, 'main']);
+    assert.deepEqual(name('gone'), [null, 'Parent'], 'a removed worktree still names its project');
+    assert.deepEqual(name('scratch'), [null, 'other']);
+    assert.deepEqual(name('repo'), ['github.com/acme/sub', null]);
+    assert.equal(r.parent.noRepo, true); assert.equal(r.worktree.noRepo, true); assert.equal(r.repo.noRepo, false);
+    git(main, 'remote', 'add', 'origin', 'git@github.com:Acme/main.git');
+    fs.rmSync(other, { recursive: true });
+    const later = by();
+    assert.equal(later.worktree.repo, 'github.com/acme/main', 'a remote added later is seen');
+    fs.rmSync(parent, { recursive: true });
+    assert.equal(by().repo.repo, 'github.com/acme/sub', 'a removed folder keeps the repo it had');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -133,7 +174,16 @@ test('scan: a growing log is read on between scans, and gives what reading it wh
     const g1 = whole.sessions.find((s) => s.id === 'g1');
     assert.equal(g1.title, 'Given name');
     assert.equal(g1.branch, 'b3');
-    assert.equal(g1.prompts, 60);
     assert.ok(whole.sessions.some((s) => s.id === 'cx1'));
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('only a network remote names a repo, without sign-in, query or path', () => {
+  for (const [url, want] of [
+    ['git@github.com:Acme/App.git', 'github.com/acme/app'], ['https://github.com/acme/app', 'github.com/acme/app'], ['ssh://git@github.com:22/acme/app.git', 'github.com/acme/app'],
+    ['git@github.com:/acme/app.git', 'github.com/acme/app'], ['git@github-work:acme/app.git', 'github-work/acme/app'], ['https://github-work/acme/app', 'github-work/acme/app'], ['git@git.sr.ht:~pat/app', 'git.sr.ht/~pat/app'],
+    ['https://github.com/a/b.git?token=abc', 'github.com/a/b'], ['https://github.com/a/b#abc', 'github.com/a/b'], ['https://u:p/w@h.com/a/b.git', 'h.com/a/b'], ['https://u:p@x/w@h.com/a/b.git', 'h.com/a/b'],
+  ]) assert.equal(canonicalRepo(url), want, url);
+  for (const url of ['file:///Users/x/Secret Client/repo.git', 'file:///Users/x/a@b.c:d/e/f', '~/work/client/repo', '../client/repo', './client/repo/x', '/Users/x/client/repo', 'work/client/repo', 'C:/Users/x/repo',
+    'pat@mac.local:/Users/pat/client/repo', 'ssh://pat@mac.local/Users/pat/client/repo', 'pat@mac.local:~/client/repo', 'https://file/users/x/secret client/repo', 'https://~/work/client/repo', 'https://../client/repo', '', null]) assert.equal(canonicalRepo(url), null, String(url));
 });

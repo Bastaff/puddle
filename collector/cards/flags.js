@@ -1,5 +1,9 @@
 import * as R from '../flags.js';
 import { catOf } from './tools.js';
+import { STUCK } from './prompts.js';
+import { ask, sorted } from './ask.js';
+
+export const TIMES = { from: 'totals', where: 'prompts > 0', by: { bucket: 'c.bucket' }, sum: { n: 'prompts' } };
 
 const DEFAULT_FAIL = { read: 0.02, edit: 0.05, run: 0.08, web: 0.06, agent: 0.03, mcp: 0.05, other: 0.03 };
 const newestOf = (vs) => vs.filter((v) => R.parseVersion(v)).sort((a, b) => { const x = R.parseVersion(a), y = R.parseVersion(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; }).pop() || null;
@@ -7,6 +11,7 @@ const DAY = 864e5;
 
 export default {
   name: 'flags',
+  uses: ['context', 'totals', 'tools', 'errors', 'prompts', 'limits'],
   reader: true,
   async read(S, q0, read) {
     const only = q0.team ? new Set(q0.members || []) : null;
@@ -14,11 +19,11 @@ export default {
     const now = q.now ?? Date.now(), tz = q.tz || 0;
     const users = q.members || (q.user ? [q.user] : null);
     const [ctxCard, tot, usual, tools, errs, pr, lim, ppl, times, verRows, streaks, fb] = await Promise.all([
-      read('context', q).catch(() => null), read('totals', q), read('totals', { ...q, from: q.from - 28 * DAY, to: q.from }), read('tools', q), read('errors', q), read('prompts', { ...q, only: 'tasks' }),
-      q.limits ? Promise.resolve(q.limits) : read('limits', q),
+      read('context', { ...q0, ...(q0.kept ? {} : { only: 'full' }) }).catch(() => null), read('totals', q0), read('totals', { ...q0, from: q0.from - 28 * DAY, to: q0.from }), read('tools', q), read('errors', q0), read('prompts', { ...q, only: 'tasks' }),
+      q.limits ? Promise.resolve(q.limits) : read('limits', q0),
       S.all(`SELECT user_key, timezone FROM users${users ? ` WHERE user_key IN (${users.map(() => '?').join(',') || 'NULL'})` : ''}`, users || []).catch(() => []),
-      promptTimes(S, q, now),
-      S.all(`SELECT user_key, app_version v FROM sessions WHERE app_version IS NOT NULL AND last_seen > ? GROUP BY 1, 2 ORDER BY 1, 2`, [now - 14 * DAY]).catch(() => []),
+      promptTimes(S, q0, now),
+      S.all(`SELECT user_key, app_version v FROM sessions WHERE app_version IS NOT NULL AND last_seen > ?${users ? ` AND user_key IN (${users.map(() => '?').join(',') || 'NULL'})` : ''} GROUP BY 1, 2 ORDER BY 1, 2`, [now - 14 * DAY, ...(users || [])]).catch(() => []),
       stuck(S, q),
       S.all(`SELECT user_key, kind, verdict, ts FROM (SELECT user_key, kind, verdict, ts, ROW_NUMBER() OVER (PARTITION BY user_key, kind ORDER BY ts DESC, id DESC) rn FROM flag_feedback WHERE ts > ?) x WHERE rn = 1`, [now - 14 * DAY]).catch(() => [])]);
     const P = (x) => new Map((x?.people || []).map((p) => [p.user_key, p]));
@@ -47,6 +52,7 @@ export default {
         R.heavyRule({ prompts: row.prompts || 0, tokens: row.tokens || 0 }, usualRow),
         ...R.taskRules(PR.get(k)?.tasks || undefined, rereads),
         R.versionRule(newestOf(versions.get(k) || []), teamNewest, versions.size),
+        R.reportRule(reportedOf(q, k), times.get(k) || [], now),
         ...(q.setup ? R.setupRules(q.setup.byUser?.get(k), { ...row, ...plan }, { latest: q.setup.latest, now, tzMin: tz }) : []),
       ].filter(Boolean).map((fl) => ({ ...fl, at: when(fl, { row, mine, asks, e, streak: streaks.get(k) || [] }) }));
       return { user_key: k, hiddenFlags: flags.filter((fl) => fbOf(k, fl.kind)?.verdict === 'no').map((fl) => fl.kind),
@@ -57,10 +63,12 @@ export default {
 };
 
 const nearlyFull = (c) => (c?.full ? { kind: 'context', level: 'info', text: `Context full (90%+) in ${c.full} conversation${c.full === 1 ? '' : 's'}`, evidence: { full: c.full }, at: c.fullAt || null } : null);
+const reportedOf = (q, u) => q.setup?.byUser?.get(u)?.report?.reported;
 const latest = (xs) => Math.max(0, ...xs.map(Number).filter(Number.isFinite)) || null;
 function when(fl, { row, mine, asks, e, streak }) {
   switch (fl.kind) {
     case 'quiet': case 'heavy': case 'subagents': case 'longconvos': return row.lastActive ?? null;
+    case 'report': return fl.evidence.since;
     case 'broken': return latest(mine.filter((t) => String(t.tool).startsWith(fl.tool)).map((t) => t.lastFail));
     case 'failures': return latest(mine.map((t) => t.lastFail));
     case 'stuck': return latest(streak.map((s) => s.ts));
@@ -75,15 +83,21 @@ function when(fl, { row, mine, asks, e, streak }) {
 }
 
 async function promptTimes(S, q, now) {
-  const t = q.tableOf('totals'), w = q.whereFor({ ...q, from: now - 60 * DAY, to: now + 60_000 }, 'c');
-  const rows = await S.all(`SELECT c.user_key, c.bucket, SUM(prompts) n FROM ${t} c WHERE prompts > 0 AND ${w.sql} GROUP BY c.user_key, c.bucket ORDER BY 2`, w.params);
+  const users = q.members || (q.user ? [q.user] : null), w = { ...q, from: now - 60 * DAY, to: now + 60_000 };
+  if (users) {
+    const lately = q.whereFor({ ...w, from: now - 2 * DAY }, 'c');
+    const here = new Set((await S.all(`SELECT DISTINCT c.user_key FROM ${q.tableOf('totals')} c WHERE prompts > 0 AND ${lately.sql}`, lately.params)).map((r) => r.user_key));
+    const due = (r) => r !== undefined && now - (r ?? 0) > R.REPORT_DUE;
+    w.members = users.filter((u) => !here.has(u) || due(reportedOf(q, u)));
+    if (!w.members.length) return new Map();
+  }
+  const rows = sorted(await ask(S, { ...w, where: (alias) => q.whereFor(w, alias) }, TIMES), 'bucket');
   const m = new Map(); for (const r of rows) { const l = m.get(r.user_key) || m.set(r.user_key, []).get(r.user_key); for (let i = 0; i < Math.min(10, Number(r.n) || 1); i++) l.push(Number(r.bucket)); }
   return m;
 }
 
 async function stuck(S, q) {
-  const t = q.tableOf('prompts'), w = q.where('c');
-  const rows = await S.all(`SELECT c.user_key, c.prompt_id, streak_tool, streak, c.ts + COALESCE(wall, 0) end_ts FROM ${t} c WHERE streak >= 4 AND ${w.sql} ORDER BY c.ts + COALESCE(wall, 0) DESC LIMIT 50`, w.params);
+  const rows = sorted(await ask(S, q, STUCK), '-end_ts', 'prompt_id').slice(0, 50);
   const out = new Map();
   for (const r of rows) (out.get(r.user_key) || out.set(r.user_key, []).get(r.user_key)).push({ user: r.user_key, prompt: r.prompt_id, tool: r.streak_tool, length: Number(r.streak), ts: Number(r.end_ts) || null });
   return out;

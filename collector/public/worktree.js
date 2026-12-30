@@ -1,5 +1,5 @@
 (() => {
-  const { esc, clock, big, ago } = globalThis.PuddleFmt, leaf = globalThis.PuddleFmt.leaf || ((n) => n);
+  const { esc, clock, big, ago, initial, go } = globalThis.PuddleFmt, leaf = globalThis.PuddleFmt.leaf || ((n) => n);
   const hmm = (m) => `${clock(m)} h`, DAY_MIN = 1440, C = 'var(--s1)', STEP = 160, HOLD = 2600, RANGES = [1, 7, 30, 90], LIVE_MS = 10 * 60_000, BUSY_MS = 60_000 / 2;
   const dur = (m) => (m >= 60 ? hmm(m) : m >= 1 ? `${Math.round(m)} m` : `${Math.round(m * 60)} s`);
   const P = {
@@ -33,7 +33,8 @@
   const agName = (a) => ANAME[agOf(a)] || (a ? String(a) : '');
   const tint = (a) => TINT[agOf(a)] || 'var(--ink-2)';
   const ic = (k) => `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true">${P[k] || P[String(k).split(' ')[0]] || P.commands}</svg>`;
-  const tt = (title, pairs) => `<b>${esc(title)}</b>${pairs.filter((x) => x && x[1] != null && x[1] !== '').map(([k, v]) => `<div class="row"><span>${esc(k)}</span><span>${esc(String(v))}</span></div>`).join('')}`;
+  const tt = (title, [lead, ...rest] = []) => { const sw = (c) => (c ? `<i style="background:${c}"></i>` : '');
+    return `<div class="tt"><p class="tt-h">${esc(title)}</p>${lead ? `<p class="tt-big">${esc(lead[1])}</p><p class="tt-l">${sw(lead[2])}${esc(lead[0])}</p>` : ''}${rest.length ? `<div class="tt-rs">${rest.map(([k, v, c]) => `<div class="tt-r"><span>${sw(c)}${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>` : ''}</div>`; };
   const tr = (t) => (t.length ? `<span class="tr">${t.map((c) => `<span class="${c}"></span>`).join('')}</span>` : '');
   const digits = (t) => [...String(t)].map((ch) => `<span class="dg"><span>${esc(ch)}</span></span>`).join('');
   const days = (r) => parseInt(String(r), 10) || 7;
@@ -105,20 +106,14 @@
 
   const TIP = { mx: -1, my: -1, mine: false, all: new Set(), on: false };
   const owner = new WeakMap();
-  const tipEl = () => { let t = document.getElementById('tip'); if (!t) { t = document.createElement('div'); t.id = 'tip'; t.className = 'tip'; t.setAttribute('role', 'tooltip'); t.hidden = true; document.body.append(t); } return t; };
   const focusTip = () => { const a = document.activeElement; return a && a !== document.body && a.matches(':focus-visible') ? a.closest('.wtree [data-tip]') : null; };
   function tipAt(noMouse) {
     const hov = noMouse || TIP.mx < 0 ? null : document.elementFromPoint(TIP.mx, TIP.my)?.closest?.('.wtree [data-tip]'), f = hov ? null : focusTip(), el = hov || f;
     const S = el && owner.get(el.closest('.wtree')), html = S?.tips.get(el.dataset.tip);
-    if (!html) { if (TIP.mine) { tipEl().hidden = true; TIP.mine = false; } return; }
-    const tip = tipEl();
-    tip.innerHTML = html; tip.hidden = false; TIP.mine = true;
-    tip.style.setProperty('--c', getComputedStyle(el).getPropertyValue('--c') || C);
-    const r = tip.getBoundingClientRect(), q = f?.getBoundingClientRect();
-    let x = (q ? q.left : TIP.mx) + 14, y = (q ? q.bottom - 10 : TIP.my) + 14;
-    if (x + r.width > innerWidth - 8) x = (q ? q.right : TIP.mx) - r.width - 14;
-    if (y + r.height > innerHeight - 8) y = (q ? q.top + 10 : TIP.my) - r.height - 14;
-    tip.style.left = `${Math.max(8, x)}px`; tip.style.top = `${Math.max(8, y)}px`;
+    const T = globalThis.PuddleTips;
+    if (!html || !T) { if (TIP.mine) { T.hideTip(); TIP.mine = false; } return; }
+    const q = f?.getBoundingClientRect(), at = q ? { left: q.left, right: q.right, top: q.top + 10, bottom: q.bottom - 10 } : { left: TIP.mx, right: TIP.mx, top: TIP.my, bottom: TIP.my };
+    TIP.mine = true; T.place(html, at, getComputedStyle(el).getPropertyValue('--c') || C);
   }
   const L = {
     move: (e) => { TIP.mx = e.clientX; TIP.my = e.clientY; tipAt(); },
@@ -131,6 +126,7 @@
   function listen(on) {
     if (on === TIP.on) return;
     TIP.on = on;
+    if (on && !globalThis.PuddleTips) import('/tips.js').catch(() => {});
     const f = on ? 'addEventListener' : 'removeEventListener';
     document[f]('mousemove', L.move); document[f]('mouseleave', L.leave); document[f]('focusin', L.focusin); document[f]('focusout', L.focusout);
     document[f]('visibilitychange', L.vis); reduce[f]('change', L.vis);
@@ -149,12 +145,14 @@
     for (const n of now) if (!S.seen.has(n)) { S.seen.add(n); S.io.observe(n); }
   }
 
-  const cid = (S, q) => `${S.range}|${kk('n', q.person, q.project, q.session)}|${q.all ? 1 : 0}`;
+  const idOf = (r) => globalThis.PuddleWhen?.id?.(r) ?? r;
+  const cid = (S, q, id = S.id) => `${id}|${kk('n', q.person, q.project, q.session)}|${q.all ? 1 : 0}`;
+  const sideKey = (id, kind, q) => `${id}|${kind}|${JSON.stringify(q)}`;
   function get(S, q) {
     const id = cid(S, q);
     let e = S.cache.get(id);
-    if (!e) { e = { q, data: null, p: null }; S.cache.set(id, e); load(S, e); }
-    else if (!e.p && !e.failed && S.old.has(e.data) && !held(S, q)) load(S, e, undefined, opens(q) && !q.all);
+    if (!e) { e = { q, id: S.id, data: null, p: null }; S.cache.set(id, e); load(S, e); }
+    else if (!e.p && !e.due && (!e.data || S.old.has(e.data)) && !held(S, q)) load(S, e, undefined, opens(q) && !q.all);
     e.used = S.seq;
     return e.data;
   }
@@ -164,52 +162,61 @@
     const r = S.range, asked = Date.now(), open = wide && opens(e.q);
     let raw = null;
     e.wide = open;
-    e.p = Promise.resolve().then(() => S.o.provider.tree({ range: r, ...e.q, ...(open ? { open: true } : {}), ...(beat ? { beat } : {}) })).then((d) => { e.failed = false; raw = d; d ||= { rows: [] }; S.atOf.set(d, asked); e.at = asked; return d; }, () => { e.failed = true; return e.data; }).then((d) => {
+    undue(e);
+    e.p = Promise.resolve().then(() => S.o.provider.tree({ range: r, ...e.q, tries: e.fails, ...(open ? { open: true } : {}), ...(beat ? { beat } : {}) })).then((d) => { e.failed = false; raw = d; d ||= { rows: [] }; S.atOf.set(d, asked); e.at = asked; return d; }, (why) => { e.failed = why || true; return e.data; }).then((d) => {
       e.p = null;
-      if (!S.alive || r !== S.range) return;
+      if (!S.alive) return;
       const was = S.old.has(e.data);
-      if (d?.open) { seed(S, e.q.person, d.open, asked); const { open: _, ...rest } = d; S.atOf.set(rest, asked); d = rest; }
+      if (d?.open) { seed(S, e.id, e.q.person, d.open, asked); const { open: _, ...rest } = d; S.atOf.set(rest, asked); d = rest; }
       e.data = d;
-      if (!e.failed) { S.dirty = true; again(S, e, raw, () => load(S, e, undefined, open)); }
-      if (!S.batch) { S.tick = was && !S.old.has(d); paint(S); S.tick = false; }
+      landed(S, e, raw, () => load(S, e, undefined, open), was);
     });
     return e.p;
+  }
+  const undue = (e) => { e.due?.(); e.due = null; };
+  function landed(S, e, raw, fn, was) {
+    if (e.failed) {
+      e.fails = (e.fails || 0) + 1;
+      if (e.id === S.id) e.due = PuddleAsk.later(() => { e.due = null; if (S.alive && !e.p && e.id === S.id && e.used === S.seq) fn(); }, PuddleAsk.wait(e.fails - 1));
+    } else { e.fails = 0; S.dirty = true; again(S, e, raw, fn); }
+    if (e.id !== S.id) return;
+    S.o.onAnswer?.(e.failed);
+    if (!S.batch) { S.tick = was && !S.old.has(e.data); paint(S); S.tick = false; }
   }
   function again(S, e, raw, fn) {
     clearTimeout(e.stale);
     if (!S.o.provider.stale?.(raw)) { e.tries = 0; return; }
     if ((e.tries || 0) >= 4) return;
-    const r = S.range;
     e.tries = (e.tries || 0) + 1;
-    e.stale = setTimeout(() => { S.timers.delete(e.stale); if (S.alive && !e.p && S.range === r) fn(); }, 2500 * e.tries); S.timers.add(e.stale);
+    e.stale = setTimeout(() => { S.timers.delete(e.stale); if (S.alive && !e.p && S.id === e.id) fn(); }, 2500 * e.tries); S.timers.add(e.stale);
   }
-  function seed(S, person, open, asked) {
+  function seed(S, period, person, open, asked) {
     for (const [project, d] of Object.entries(open)) {
-      const q = { person, project }, id = cid(S, q), e = S.cache.get(id);
+      const q = { person, project }, id = cid(S, q, period), e = S.cache.get(id);
       if (!d || e?.p || (e?.data && (e.at || 0) >= asked)) continue;
+      if (e) undue(e);
       S.atOf.set(d, asked);
-      S.cache.set(id, { ...e, q, data: d, p: null, at: asked, failed: false, used: e?.used ?? S.seq });
+      S.cache.set(id, { ...e, q, id: period, data: d, p: null, at: asked, failed: false, fails: 0, used: e?.used ?? S.seq });
     }
   }
   function side(S, kind) {
     const pk = S.pick || {}, q = { range: S.range, person: S.o.person, project: pk.project, session: pk.session };
     if (kind === 'series') q.sub = pk.sub;
-    const id = `${kind}|${JSON.stringify(q)}`, e = S.side.get(id) || S.side.set(id, { q, kind, data: null, p: null }).get(id);
+    const id = sideKey(S.id, kind, q), e = S.side.get(id) || S.side.set(id, { q, id: S.id, kind, data: null, p: null }).get(id);
     e.used = S.seq;
-    if ((!e.data || (S.old.has(e.data) && !e.failed)) && !e.p) fetchSide(S, e, kind);
+    if ((!e.data || S.old.has(e.data)) && !e.p && !e.due) fetchSide(S, e, kind);
     return e.data;
   }
   function fetchSide(S, e, kind, beat) {
     const fn = S.o.provider[kind], asked = Date.now();
     let raw = null;
-    e.p = Promise.resolve().then(() => (fn ? fn.call(S.o.provider, beat ? { ...e.q, beat } : e.q) : null)).then((d) => { e.at = asked; e.failed = false; raw = d; return d; }, () => { e.failed = true; return e.data; }).then((d) => {
+    undue(e);
+    e.p = Promise.resolve().then(() => (fn ? fn.call(S.o.provider, { ...e.q, tries: e.fails, ...(beat ? { beat } : {}) }) : null)).then((d) => { e.at = asked; e.failed = false; raw = d; return d || (kind === 'tools' ? [] : { slices: 0 }); }, (why) => { e.failed = why || true; return e.data; }).then((d) => {
       e.p = null;
       if (!S.alive) return;
       const was = S.old.has(e.data);
-      e.data = d || (kind === 'tools' ? [] : null);
-      if (!e.data && kind === 'series') e.data = { slices: 0 };
-      if (!e.failed) { S.dirty = true; again(S, e, raw, () => fetchSide(S, e, kind)); }
-      if (!S.batch) { S.tick = was && !S.old.has(e.data); paint(S); S.tick = false; }
+      e.data = d;
+      landed(S, e, raw, () => fetchSide(S, e, kind), was);
     });
     return e.p;
   }
@@ -225,13 +232,15 @@
   }
   const track = (k, cls, c, tree, lead = '<span class="nd"></span>') => [k, `<div class="row skr ${cls}" style="--c:${c || 'var(--muted)'}" data-k="${esc(k)}" aria-hidden="true">${tr(tree)}${lead}<span class="rb"></span></div>`];
   const tracks = (k, n, cls, c, pre) => { const m = Math.max(1, Math.min(n || 1, 8)); return Array.from({ length: m }, (_, i) => track(`${k}|sk${i}`, cls, c, pre ? [...pre, i === m - 1 ? 'l' : 't'] : [])); };
+  const blank = (cls, c) => [['p|no', `<div class="row skr no ${cls}" style="--c:${c}" data-k="p|no"><span class="rb"><span class="nm">No data yet</span></span></div>`]];
   const nowc = (label, more) => `<span class="nowc">${ic('conv')}<span>${esc(label)}</span>${more > 0 ? `<em>+${more}</em>` : ''}</span>`;
   const lastOf = (c) => (c.live ? 'now' : c.last ? `${ago(c.last)} ago` : '');
   const pickOf = (S, a) => (S.mode === 'person' ? JSON.stringify(a) : '');
   const nameOf = (S, x) => S.o.nameOf?.(x.key) || x.name || '';
   const colorOf = (S, x) => S.o.colorOf?.(x.key, x) || globalThis.PuddleColour?.cssOf(x) || C;
+  const faceOf = (S, x) => (S.o.faceOf ? S.o.faceOf(x) : globalThis.PuddleColour?.face?.(x)) || '';
   const logo = (S, a) => { const k = agOf(a); return !k ? ic('sub') : S.o.logos?.[k] ? `<span class="lg ${k}"></span>` : `<svg class="ico lg ${k}" viewBox="0 0 16 16" aria-hidden="true">${P[k]}</svg>`; };
-  const level = (S, q) => { const all = S.all.has(kk('m', q.person, q.project, q.session)), full = all ? get(S, { ...q, all: true }) : null, top = get(S, q); return { d: full || top, all, wait: all && !full && top }; };
+  const level = (S, q) => { const all = S.all.has(kk('m', q.person, q.project, q.session)), full = all ? get(S, { ...q, all: true }) : null, top = all && !S.cache.has(cid(S, q)) && (full || held(S, q)) ? null : get(S, q); return { d: full || top, all, wait: all && !full && top }; };
 
   function partRows(S, x, p, c, pre, col) {
     const out = [], q = { person: x.key, project: p.name, session: c.session }, { d, wait } = level(S, q), ck = kk('c', x.key, p.name, c.session);
@@ -247,6 +256,15 @@
     return out;
   }
 
+  const whyOn = (S, pick) => Boolean(S.mode === 'person' && pick && S.pickKey === pick && globalThis.PuddleWorkWhy && S.o.provider.why && S.o.provider.mine?.(S.o.person));
+  function why(S) {
+    const el = S.box.querySelector('[data-why]');
+    if (S.why && S.why.el !== el) { S.why.v.destroy(); S.why = null; }
+    if (!el) return;
+    if (!S.why) { const session = el.dataset.why, range = S.range; S.why = { el, v: globalThis.PuddleWorkWhy.mount(el, { range, ask: (q) => S.o.provider.why({ range, person: S.o.person, session, ...q }) }) }; }
+    else if (S.tick) S.why.v.refresh();
+  }
+
   function convRows(S, x, p, pre, col) {
     const out = [], q = { person: x.key, project: p.name }, { d, wait } = level(S, q), pk = kk('j', x.key, p.name);
     if (!d) return tracks(`${pk}|c`, Math.min(p.convs || 1, 5), 'conv', col, pre);
@@ -256,6 +274,7 @@
       const pick = pickOf(S, [p.name, c.session]), go = S.mode === 'card' && S.o.onPerson ? { person: x.key, project: p.name, session: c.session } : null;
       const cr = rateConv(S, c, d), cm = grow(S, ck, d, c.minutes, cr);
       out.push(row(S, { c: col, cls: 'conv', k: ck, pick, go, live: isLive(S, convAt(S, c, d)), say: [ag, ns ? `${ns} subagents` : '', c.branch, lastOf(c), c.days ? `${c.days} ${c.days === 1 ? 'day' : 'days'}` : ''], btn: Boolean(ns || pick || go), attrs: ns ? ` data-conv="${esc(ck)}" aria-expanded="${on}"` : pick ? '' : ' data-kgo', tree: [...pre, last ? 'l' : 't'], lead: `<span class="nd k3${on ? ' on' : ''}">${ns ? `<span class="cb">${ic('conv')}<span class="rbt" style="color:${t}">${ic('sub')}${ic('sub')}<i></i>${ic('sub')}</span></span>` : ic('conv')}</span>`, name: title, mark: logo(S, c.agent) + (ns ? `<span class="sc" style="color:${t}"><em>×${ns}</em></span>` : ''), side: lastOf(c), min: cm, hum: c.human, tok: c.tokens }));
+      if (whyOn(S, pick)) out.push([kk('w', c.session, S.id), `<div class="whyr" data-k="${esc(kk('w', c.session, S.id))}" style="--c:${col}">${tr([...pre, last ? '' : 'v'])}<div class="why" data-why="${esc(c.session)}"></div></div>`]);
       if (on && ns) out.push(...partRows(S, x, p, c, [...pre, last ? '' : 'v'], col));
     });
     if (wait) out.push(...tracks(`${pk}|cw`, 1, 'conv', col, pre));
@@ -265,7 +284,7 @@
 
   function personRows(S, x, force) {
     const col = colorOf(S, x), nm = nameOf(S, x), open = force || S.open.has(x.key), on = isLive(S, personAt(S, x)), lv = on ? labelOf(S, x) : null, xr = ratePerson(S, x), am = grow(S, kk('p', x.key), look(S, {}), x.minutes, [Math.min(1, xr[0]), xr[1]]);
-    const out = [row(S, { c: col, cls: 'ppl', k: kk('p', x.key), live: on, say: [`${x.projects} projects`, `${x.convs} conversations`], btn: true, attrs: ` data-person="${esc(x.key)}"${S.mode === 'card' ? ` aria-expanded="${open}"` : ''}`, lead: '<span class="nd on k1"></span>', av: `<span class="pav" aria-hidden="true">${esc(nm.slice(0, 1).toUpperCase())}</span>`, go: S.mode === 'card' && S.o.onPerson ? { person: x.key } : null, name: nm, mark: open || !lv ? '' : nowc(`${leaf(lv.project ?? '')} › ${lv.title || 'Untitled'}`, (lv.n || 1) - 1), min: am, hum: x.human || 0, tok: x.tokens })];
+    const out = [row(S, { c: col, cls: 'ppl', k: kk('p', x.key), live: on, say: [`${x.projects} projects`, `${x.convs} conversations`], btn: true, attrs: ` data-person="${esc(x.key)}"${S.mode === 'card' ? ` aria-expanded="${open}"` : ''}`, lead: '<span class="nd on k1"></span>', av: `<span class="pav" aria-hidden="true">${esc(initial(nm))}${faceOf(S, x)}</span>`, go: S.mode === 'card' && S.o.onPerson ? { person: x.key } : null, name: nm, mark: open || !lv ? '' : nowc(`${leaf(lv.project ?? '')} › ${lv.title || 'Untitled'}`, (lv.n || 1) - 1), min: am, hum: x.human || 0, tok: x.tokens })];
     if (!open) return out;
     const q = { person: x.key }, { d, wait } = level(S, q);
     if (!d) return out.concat(tracks(`${kk('p', x.key)}|j`, x.projects, 'project', col, []));
@@ -316,12 +335,12 @@
     const sg = (v) => `${v < 0 ? '−' : '+'}${big(Math.abs(Math.round(v)))}`;
     const netLine = kind === 'mirror' && (sumOf('l') || sumOf('r')) ? `<svg class="nl" viewBox="0 0 ${n} 100" preserveAspectRatio="none" aria-hidden="true"><path d="${netPath}"/></svg><span class="nv" style="top:${ny(net[n - 1])}%">${sg(net[n - 1])}</span>` : '';
     const few = n <= 7, short = (k, v) => (k === 'a' || k === 'y' ? (v >= 60 ? `${(v / 60).toFixed(v >= 600 ? 0 : 1)}h` : v >= 1 ? `${Math.round(v)}m` : '') : v ? metVal(k, v) : '');
-    const sw = ([k, l, c], v) => `<div class="row"><span><i style="background:${c}"></i>${l}</span><span>${v ? metVal(k, v) : '–'}</span></div>`;
-    const hit = kind === 'line' ? pts.p.map((_, i) => `<span${tip(`h|${i}`, `<b>${esc(label(i))}</b>${shown.map((m) => sw(m, val[m[0]][i])).join('')}`)}></span>`).join('') : '';
-    const bars = kind === 'line' ? '' : `<div class="bx ${few ? 'few' : n <= 24 ? 'mid' : 'many'}">${pts.p.map((_, i) => `<div class="bd${i === nowI ? ' on' : i > nowI ? ' fut' : ''}"${tip(`b|${i}`, `<b>${esc(label(i))}</b>${shown.map((m) => sw(m, pts[m[0]][i])).join('') || '<div class="row"><span>–</span></div>'}${netLine ? `<div class="row"><span><i style="background:var(--ink)"></i>Net so far</span><span>${sg(net[i])}</span></div>` : ''}`)}>${few ? `<p class="bn">${shown.map(([k], j) => (j ? `<small>${esc(short(k, pts[k][i]))}</small>` : `<b>${esc(short(k, pts[k][i]))}</b>`)).join('')}</p>` : ''}<div class="bp${kind === 'mirror' ? ' mr' : ''}">${shown.map(([k, , c]) => `<div>${pts[k][i] ? `<i class="m-${k}" style="--f:${(pts[k][i] / top).toFixed(3)};background:${c}"></i>` : ''}</div>`).join('')}</div>${few ? `<span class="bl">${esc(at(i).toLocaleDateString([], { weekday: 'short' }))}</span>` : ''}</div>`).join('')}${netLine}</div>`;
+    const at$ = (from, i) => shown.map(([k, l, c]) => [l, from[k][i] ? metVal(k, from[k][i]) : '–', c]);
+    const hit = kind === 'line' ? pts.p.map((_, i) => `<span${tip(`h|${i}`, tt(label(i), at$(val, i)))}></span>`).join('') : '';
+    const bars = kind === 'line' ? '' : `<div class="bx ${few ? 'few' : n <= 24 ? 'mid' : 'many'}">${pts.p.map((_, i) => `<div class="bd${i === nowI ? ' on' : i > nowI ? ' fut' : ''}"${tip(`b|${i}`, tt(label(i), [...at$(pts, i), ...(netLine ? [['Net so far', sg(net[i]), 'var(--ink)']] : [])]))}>${few ? `<p class="bn">${shown.map(([k], j) => (j ? `<small>${esc(short(k, pts[k][i]))}</small>` : `<b>${esc(short(k, pts[k][i]))}</b>`)).join('')}</p>` : ''}<div class="bp${kind === 'mirror' ? ' mr' : ''}">${shown.map(([k, , c]) => `<div>${pts[k][i] ? `<i class="m-${k}" style="--f:${(pts[k][i] / top).toFixed(3)};background:${c}"></i>` : ''}</div>`).join('')}</div>${few ? `<span class="bl">${esc(at(i).toLocaleDateString([], { weekday: 'short' }))}</span>` : ''}</div>`).join('')}${netLine}</div>`;
     const np = (Date.now() - start) / step / (kind === 'line' ? Math.max(1, n - 1) : n), nowMark = hourly && np >= 0 && np <= 1 ? `<span class="nw" style="left:${(np * 100).toFixed(2)}%"></span>` : '';
-    const tabs = Object.entries(PRE).map(([key, [l, icon]]) => `<button type="button" data-pre="${key}" aria-pressed="${key === S.preset}" aria-label="${l}"${tip(`pre|${key}`, `<b>${l}</b>`)}>${ic(icon)}${key === S.preset ? `<span>${l}</span>` : ''}</button>`).join('');
-    const chips = mets.map(([k, l, c]) => { const ok = ser?.[k] != null, v = ok ? sumOf(k) : 0, txt = v ? metVal(k, v) : '–', who = k === 'y' ? 'human' : k === 'a' ? 'sub' : ''; return `<button type="button" class="lc${k === 'a' && live ? ' live' : ''}${who ? ' lcw' : ''}" data-met="${k}" aria-pressed="${!S.hid.has(k)}"${v ? '' : ' disabled'} aria-label="${l} ${txt}"${tip(`m|${k}`, tt(l, []))}><i style="${who ? `color:${c}` : `background:${c}`}">${who ? ic(who) : ''}</i><b data-n="${esc(txt)}">${digits(txt)}</b><span>${l}</span></button>`; }).join('');
+    const tabs = Object.entries(PRE).map(([key, [l, icon]]) => `<button type="button" data-pre="${key}" aria-pressed="${key === S.preset}" aria-label="${l}"${key === S.preset ? '' : tip(`pre|${key}`, tt(l))}>${ic(icon)}${key === S.preset ? `<span>${l}</span>` : ''}</button>`).join('');
+    const chips = mets.map(([k, l, c]) => { const ok = ser?.[k] != null, v = ok ? sumOf(k) : 0, txt = v ? metVal(k, v) : '–', who = k === 'y' ? 'human' : k === 'a' ? 'sub' : ''; return `<button type="button" class="lc${k === 'a' && live ? ' live' : ''}${who ? ' lcw' : ''}" data-met="${k}" aria-pressed="${!S.hid.has(k)}"${v ? '' : ' disabled'} aria-label="${l} ${txt}"><i style="${who ? `color:${c}` : `background:${c}`}">${who ? ic(who) : ''}</i><b data-n="${esc(txt)}">${digits(txt)}</b><span>${l}</span></button>`; }).join('');
     return `<div class="wt-chart"><div class="lk"><div class="pt" role="group">${tabs}</div>${chips}</div><div class="lw">${kind === 'line' ? `<svg viewBox="0 0 ${n - 1} 100" preserveAspectRatio="none" aria-hidden="true">${marks}</svg>` : bars}${nowMark}${name ? `<span class="lpk">${ic(name.ic)}<span>${esc(name.text)}</span></span>` : ''}<div class="la"${kind !== 'line' && few ? ' hidden' : ''}>${ticks.map((t) => `<em${t.mo ? ' class="mo"' : ''} style="left:${t.left.toFixed(2)}%">${esc(t.text)}</em>`).join('')}</div>${kind === 'line' ? `<div class="lh">${hit}</div>` : ''}</div></div>`;
   }
 
@@ -348,6 +367,8 @@
   function paint(S) {
     if (!S.alive) return;
     if (document.hidden && S.box) { S.owed = true; return; }
+    if (S.drew && S.drew !== S.id && (S.batch || !get(S, {}))) { S.el.classList.add('wait'); return; }
+    if (S.cache.get(cid(S, {}))?.data) { S.drew = S.id; S.el.classList.remove('wait'); }
     S.owed = false; S.next = Infinity;
     S.seq++;
     S.tips.clear();
@@ -392,14 +413,14 @@
     if (!k) return;
     try {
       const v = JSON.parse(k.store.getItem(keyOf(S, k)) || 'null');
-      if (!v || !(Date.now() - v.at < k.ttl)) return;
+      if (!v || !(Date.now() - v.at < k.ttl) || (S.range === '1d' && v.id !== S.id)) return;
       for (const [q, d] of v.c || []) {
         if (!q || !d || typeof d !== 'object' || (q.all && !S.all.has(kk('m', q.person, q.project, q.session)))) continue;
-        const x = idle(d); S.old.add(x); S.cache.set(cid(S, q), { q, data: x, p: null });
+        const x = idle(d); S.old.add(x); S.cache.set(cid(S, q), { q, id: S.id, data: x, p: null });
       }
       for (const [kind, q, d] of v.s || []) {
         if (!q || q.range !== S.range || !d || typeof d !== 'object') continue;
-        S.old.add(d); S.side.set(`${kind}|${JSON.stringify(q)}`, { q, kind, data: d, p: null });
+        S.old.add(d); S.side.set(sideKey(S.id, kind, q), { q, id: S.id, kind, data: d, p: null });
       }
     } catch {}
   }
@@ -412,11 +433,11 @@
     S.dirty = false;
     const c = [], s = [];
     for (const e of S.cache.values()) if (e.used === S.seq && e.q && e.data && !S.old.has(e.data)) c.push([e.q, e.data]);
-    for (const e of S.side.values()) if (e.used === S.seq && e.q.range === S.range && e.data && typeof e.data === 'object' && !S.old.has(e.data)) s.push([e.kind, e.q, e.data]);
+    for (const e of S.side.values()) if (e.used === S.seq && e.id === S.id && e.data && typeof e.data === 'object' && !S.old.has(e.data)) s.push([e.kind, e.q, e.data]);
     if (!c.some(([q]) => q.person == null)) return;
     const key = keyOf(S, k), st = k.store;
     try {
-      st.setItem(key, JSON.stringify({ at: Date.now(), c, s }));
+      st.setItem(key, JSON.stringify({ at: Date.now(), id: S.id, c, s }));
       const keys = Object.keys(st).filter((x) => x.startsWith(KEEP));
       if (keys.length > KEEP_MAX) for (const x of keys.sort((a, b) => (JSON.parse(st.getItem(a)).at - JSON.parse(st.getItem(b)).at)).slice(0, keys.length - KEEP_MAX)) st.removeItem(x);
     } catch {}
@@ -424,17 +445,20 @@
 
   function paintCard(S) {
     const top = get(S, {}), empty = Boolean(top && !(top.rows || []).length);
-    if (!S.box) { S.el.innerHTML = `<p class="wt-big">Work${perHtml(S)}</p><div class="tree"></div>`; S.box = S.el.querySelector('.tree'); S.perEl = S.el.querySelector('.wt-per'); S.html.clear(); }
+    for (const k of S.open) get(S, { person: k });
+    if (!S.box) { S.el.innerHTML = `<p class="wt-big">${go(S.o.href?.(S.range), 'Work')}${perHtml(S)}</p><div class="tree"></div>`; S.box = S.el.querySelector('.tree'); S.perEl = S.el.querySelector('.wt-per'); S.goEl = S.el.querySelector('.cr-go'); S.html.clear(); }
+    if (S.goEl) { const to = S.o.href(S.range); if (S.goEl.getAttribute('href') !== to) S.goEl.setAttribute('href', to); }
     morph(S.perEl, frag(perHtml(S)), S);
     S.el.toggleAttribute('data-empty', empty);
-    if (!top || empty) { if (empty || !S.box.childElementCount) patchList(S.box, tracks('p|sk', 4, 'ppl', 'var(--muted)', null), S); return; }
+    if (empty) { patchList(S.box, blank('ppl', 'var(--muted)'), S); return; }
+    if (!top) { if (!S.box.childElementCount) patchList(S.box, tracks('p|sk', 4, 'ppl', 'var(--muted)', null), S); return; }
     const ppl = [...top.rows].sort((a, b) => nameOf(S, a).localeCompare(nameOf(S, b)));
     patchList(S.box, ppl.flatMap((x) => personRows(S, x)), S);
   }
 
   function paintPerson(S) {
     const top = get(S, {}), x = top?.rows?.find((p) => p.key === S.o.person), col = x ? colorOf(S, x) : S.o.colorOf?.(S.o.person) || globalThis.PuddleColour?.cssOf({ key: S.o.person }) || C;
-    const nm = x ? nameOf(S, x) : S.o.nameOf?.(S.o.person) || '';
+    const nm = x ? nameOf(S, x) : S.o.nameOf?.(S.o.person) || S.named || S.o.name || '';
     if (x && nm !== S.named) { S.named = nm; S.o.onName?.(nm); }
     if (!S.dcard) {
       S.el.innerHTML = `<section class="card dcard"><p class="dh"></p><div class="wt-chart"></div></section><section class="card wt-card"><p class="wt-big">Work<span class="wt-per"></span></p><div class="tree"></div></section><section class="card wt-card wt-tools" hidden><p class="wt-big">Tools<span class="wt-per"></span></p><div class="tree tls"></div></section>`;
@@ -448,14 +472,19 @@
     const sb = pk?.sub != null && x ? level(S, { person: x.key, project: pk.project, session: pk.session }).d?.rows?.find((s) => s.id === pk.sub) : null;
     const live = pk ? (pk.session != null ? Boolean(cl) && isLive(S, convAt(S, cl, level(S, { person: x.key, project: pk.project }).d)) : Boolean(pj) && isLive(S, projectAt(S, x.key, pj, pr))) : Boolean(x) && isLive(S, personAt(S, x));
     const name = pk ? { ic: pk.sub != null ? 'sub' : pk.session != null ? 'conv' : 'project', text: pk.sub != null ? (sb?.title || sb?.type || 'Subagent') : pk.session != null ? (cl?.title || 'Untitled') : leaf(pk.project) } : null;
-    const dh = `<p class="dh">${S.o.onBack ? '<button type="button" class="dbk" data-back aria-label="Back">‹</button>' : ''}<i class="prj-av" style="background:${col};color:${globalThis.PuddleColour?.inkFor(col) || '#fff'}">${esc(nm.slice(0, 1).toUpperCase())}</i><span class="dn">${esc(nm)}</span>${live ? '<span class="lvn">now</span>' : ''}${perHtml(S)}</p>`;
+    const dh = `<p class="dh">${S.o.onBack ? '<button type="button" class="dbk" data-back aria-label="Back">‹</button>' : ''}<i class="prj-av" style="background:${col};color:${globalThis.PuddleColour?.inkFor(col) || '#fff'}">${esc(initial(nm))}${faceOf(S, x || { key: S.o.person })}</i><span class="dn">${esc(nm)}</span>${live ? '<span class="lvn">now</span>' : ''}${perHtml(S)}</p>`;
     S.dcard.style.setProperty('--c', col);
     morph(S.dcard.firstElementChild, frag(dh), S);
-    morph(S.dcard.lastElementChild, frag(chart(S, side(S, 'series'), name, live)), S);
+    const ser = side(S, 'series'), plot = S.dcard.lastElementChild;
+    if (ser || !S.plotted) morph(plot, frag(chart(S, ser, name, live)), S);
+    if (ser) S.plotted = true;
+    plot.classList.toggle('wait', Boolean(S.plotted && !ser));
     for (const sec of [S.work, S.toolsEl]) morph(sec.querySelector('.wt-per'), frag(perHtml(S)), S);
-    if (x) patchList(S.box, personRows(S, x, true), S);
-    else if (top || !S.box.childElementCount) patchList(S.box, tracks('p|sk', 4, 'project', col, []), S);
+    if (x) { patchList(S.box, personRows(S, x, true), S); why(S); }
+    else if (top) patchList(S.box, blank('project', col), S);
+    else if (!S.box.childElementCount) patchList(S.box, tracks('p|sk', 4, 'project', col, []), S);
     const tools = side(S, 'tools');
+    S.tls.classList.toggle('wait', !tools);
     if (tools) {
       const list = [...tools].sort((a, b) => (b.minutes || 0) - (a.minutes || 0) || (b.n || 0) - (a.n || 0));
       S.toolsEl.hidden = !list.length;
@@ -474,16 +503,17 @@
     if (![...S.cache.values(), ...S.side.values()].some((e) => e.p)) S.seek = null;
   }
 
-  async function refresh(S, tick, beat) {
-    const seq = S.seq, r = S.range, ps = [], due = (e) => !S.fed || e.failed || !e.at || touched(S, e.q, e.data) > e.at;
+  async function refresh(S, tick, beat, since = Infinity) {
+    if (idOf(S.range) !== S.id) { await switchRange(S, S.range); return 0; }
+    const seq = S.seq, r = S.id, ps = [], due = (e) => e.failed || !e.at || touched(S, e.q, e.data) > e.at || (!S.fed && e.at < since);
     S.batch = true;
-    const todo = [...S.cache.values()].filter((e) => e.used === seq && !e.p && e.q && S.range === r && (e.data || e.failed) && due(e) && !held(S, e.q));
+    const todo = [...S.cache.values()].filter((e) => e.used === seq && !e.p && e.q && e.id === r && (e.data || e.failed) && due(e) && !held(S, e.q));
     const wide = new Map(todo.filter((e) => opens(e.q) && !e.q.all).map((e) => [e.q.person, new Set((e.data?.rows || []).map((p) => p.name))]));
     for (const e of todo) if (!(e.q.project != null && e.q.session == null && !e.q.all && wide.get(e.q.person)?.has(e.q.project))) ps.push(load(S, e, beat, wide.has(e.q.person) && !e.q.all));
-    for (const e of S.side.values()) if (e.used === seq && !e.p && e.q.range === r && due(e)) ps.push(fetchSide(S, e, e.kind, beat));
+    for (const e of S.side.values()) if (e.used === seq && !e.p && e.id === r && due(e)) ps.push(fetchSide(S, e, e.kind, beat));
     await Promise.allSettled(ps);
     S.batch = false;
-    if (!S.alive || r !== S.range) return ps.length;
+    if (!S.alive || r !== S.id) return ps.length;
     S.tick = tick; paint(S); S.tick = false;
     return ps.length;
   }
@@ -570,28 +600,39 @@
   function fetchLevel(S, q, id) {
     const gap = S.o.gap || 0, beat = gap >= 60_000 && id ? `${Math.round(gap)}.c${id}` : null, k = cid(S, q);
     let e = S.cache.get(k);
-    if (!e) { e = { q, data: null, p: null, used: S.seq }; S.cache.set(k, e); load(S, e, beat); return; }
+    if (!e) { e = { q, id: S.id, data: null, p: null, used: S.seq }; S.cache.set(k, e); load(S, e, beat); return; }
     if (e.p || e.later) return;
     const wait = (e.at || 0) + gap - Date.now();
     if (wait <= 0) { load(S, e, beat); return; }
-    e.later = setTimeout(() => { S.timers.delete(e.later); e.later = 0; if (S.alive) load(S, e, beat); }, wait); S.timers.add(e.later);
+    e.later = setTimeout(() => { S.timers.delete(e.later); e.later = 0; if (S.alive && !e.p && e.id === S.id) load(S, e, beat); }, wait); S.timers.add(e.later);
   }
 
   async function switchRange(S, r) {
-    const next = rkey(r);
-    if (next === S.range) return;
-    const used = [...S.cache.values()].filter((e) => e.used === S.seq).map((e) => e.q);
-    const sides = [...S.side.values()].filter((e) => e.used === S.seq);
-    S.range = next;
+    const next = rkey(r), id = idOf(next);
+    if (id === S.id) return;
+    const all = [...S.cache.values(), ...S.side.values()], used = all.filter((e) => e.used === S.seq), turn = S.turn = (S.turn || 0) + 1;
+    for (const e of all) {
+      undue(e);
+      if (e.id !== id && e.id.split('|')[0] === next) { if (e.kind) S.side.delete(sideKey(e.id, e.kind, e.q)); else S.cache.delete(cid(S, e.q, e.id)); }
+    }
+    S.range = next; S.id = id;
     S.el.classList.add('wait');
     S.batch = true;
-    const ps = [];
-    for (const q of used) { get(S, q); const e = S.cache.get(`${next}|${kk('n', q.person, q.project, q.session)}|${q.all ? 1 : 0}`); if (e?.p) ps.push(e.p); }
-    for (const { q, kind } of sides) { const nq = { ...q, range: next }, id = `${kind}|${JSON.stringify(nq)}`; const e = S.side.get(id) || S.side.set(id, { q: nq, kind, data: null, p: null }).get(id); if (!e.data && !e.p) fetchSide(S, e, kind); if (e.p) ps.push(e.p); }
-    await Promise.allSettled(ps);
-    if (!S.alive || S.range !== next) return;
+    const asked = Date.now(), ps = [];
+    for (const { q, kind } of used) {
+      let e;
+      if (kind) {
+        const nq = { ...q, range: next }, k = sideKey(id, kind, nq);
+        e = S.side.get(k) || S.side.set(k, { q: nq, id, kind, data: null, p: null }).get(k); e.used = S.seq;
+        if (!e.data && !e.p) fetchSide(S, e, kind);
+      } else { get(S, q); e = S.cache.get(cid(S, q)); }
+      if (e?.p) ps.push(e.p);
+    }
+    const whole = Promise.allSettled(ps), top = S.cache.get(cid(S, {}))?.p;
+    const grace = () => new Promise((done) => { const t = setTimeout(done, Math.max(1000, 2 * (Date.now() - asked))); S.timers.add(t); });
+    await (top ? Promise.race([whole, top.then(grace)]) : Promise.race([whole, grace()]));
+    if (!S.alive || S.turn !== turn) return;
     S.batch = false;
-    S.el.classList.remove('wait');
     paint(S);
   }
 
@@ -680,7 +721,7 @@
   }
 
   function make(el, o, mode) {
-    const S = { el, o, mode, range: rkey(o.range), cache: new Map(), side: new Map(), open: new Set(o.open || []), unroll: new Set(), conv: new Set(), all: new Set(), tips: new Map(), html: new Map(), groups: new Map(), timers: new Set(), seen: new Set(), pick: null, pickKey: null, preset: 'time', hid: new Set(), seq: 0, alive: true, run: false, tick: false, batch: false, atOf: new WeakMap(), grow: new Map(), fp: new Map(), fs: new Map(), fu: new Map(), asked: new Set(), any: 0, fed: false, next: Infinity, exp: 0, owed: false, old: new WeakSet(), dirty: false, fresh: 0 };
+    const S = { el, o, mode, range: rkey(o.range), id: idOf(rkey(o.range)), cache: new Map(), side: new Map(), open: new Set(o.open || []), unroll: new Set(), conv: new Set(), all: new Set(), tips: new Map(), html: new Map(), groups: new Map(), timers: new Set(), seen: new Set(), pick: null, pickKey: null, preset: 'time', hid: new Set(), seq: 0, alive: true, run: false, tick: false, batch: false, atOf: new WeakMap(), grow: new Map(), fp: new Map(), fs: new Map(), fu: new Map(), asked: new Set(), any: 0, fed: false, next: Infinity, exp: 0, owed: false, old: new WeakSet(), dirty: false, fresh: 0 };
     if (mode === 'person' && o.pick?.project != null) {
       S.all.add(kk('m', o.person)); S.unroll.add(kk('j', o.person, o.pick.project)); if (o.pick.session != null) S.all.add(kk('m', o.person, o.pick.project));
       if (o.pick.sub != null) { S.all.add(kk('m', o.person, o.pick.project, o.pick.session)); S.conv.add(kk('c', o.person, o.pick.project, o.pick.session)); }
@@ -705,16 +746,17 @@
     if (TIP.all.size === 1) motionMO.observe(document.documentElement, { attributes: true, attributeFilter: ['data-motion'] });
     motion(S);
     S.onColour = () => { if (S.alive) paint(S); };
-    addEventListener('puddle-colour', S.onColour);
+    addEventListener('puddle-colour', S.onColour); addEventListener('puddle-nav', S.onColour);
     restore(S);
     paint(S);
     return {
-      update: (u) => refresh(S, true, u?.beat),
+      update: (u) => refresh(S, true, u?.beat, u?.since),
       setRange: (r) => switchRange(S, r),
       destroy() {
         S.alive = false;
-        removeEventListener('puddle-colour', S.onColour);
+        removeEventListener('puddle-colour', S.onColour); removeEventListener('puddle-nav', S.onColour); S.why?.v.destroy();
         for (const t of S.timers) clearTimeout(t);
+        for (const e of [...S.cache.values(), ...S.side.values()]) undue(e);
         clearTimeout(S.exp);
         if (typeof unLive === 'function') unLive();
         S.io.disconnect(); S.ro?.disconnect(); S.fitRO?.disconnect(); cancelAnimationFrame(S.fitF);
@@ -722,7 +764,7 @@
         el.removeEventListener('click', S.onClick); el.removeEventListener('animationend', S.onEnd); el.removeEventListener('keydown', S.onKey); el.removeEventListener('focusin', S.onFocus);
         TIP.all.delete(S);
         if (!TIP.all.size) { listen(false); motionMO.disconnect(); }
-        if (TIP.mine) { tipEl().hidden = true; TIP.mine = false; }
+        if (TIP.mine) { globalThis.PuddleTips?.hideTip(); TIP.mine = false; }
         el.classList.remove('wtree', 'wt-card', 'wt-person', 'run', 'wait');
         el.removeAttribute('data-empty');
         el.innerHTML = '';

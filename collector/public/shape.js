@@ -96,6 +96,8 @@
       setTimeout(() => c.classList.remove('card-in'), 600);
       keep();
     },
+    people: () => teamSize(),
+    had: (id) => Boolean(was?.[id] && !was[id].hid),
     row(id) { const m = (read()[page] || was)?.[id]; return m?.h ? m.s || 'auto' : ''; },
     hold(c, id) {
       const h = (read()[page] || was)?.[id]?.h || ESTIMATE[id] || 0;

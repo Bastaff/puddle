@@ -4,10 +4,15 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
+use objc2::{msg_send, sel, ClassType, Message};
+use objc2_app_kit::{NSApplication, NSEvent, NSPanel, NSScreen, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask};
+use objc2_foundation::{MainThreadMarker, NSNumber, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition, Rect, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 const DEV: bool = option_env!("PUDDLE_DEV").is_some() || option_env!("JOULE_DEV").is_some();
 const API: &str = if DEV { "127.0.0.1:4610" } else { "127.0.0.1:4600" };
@@ -175,13 +180,34 @@ fn watch_theme(app: &AppHandle) {
     });
 }
 
+static LET_IN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+fn local_key() -> Option<String> {
+    std::fs::read_to_string(data_dir()?.join("local-key")).ok().map(|k| k.trim().to_string())
+        .filter(|k| k.starts_with("pk_") && k.len() > 40 && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+}
+fn let_in(app: &AppHandle, again: bool) {
+    use tauri::webview::cookie::{Cookie, SameSite};
+    let (Some(key), Some(w)) = (local_key(), app.webview_windows().into_values().next()) else { return };
+    if !again && LET_IN.lock().unwrap().as_deref() == Some(key.as_str()) { return; }
+    let name = format!("puddle-{}", API.rsplit(':').next().unwrap_or_default());
+    let cookie = Cookie::build((name, key.clone())).domain("127.0.0.1").path("/").http_only(true).same_site(SameSite::Strict).build();
+    match w.set_cookie(cookie) {
+        Ok(()) => { *LET_IN.lock().unwrap() = Some(key); }
+        Err(e) => eprintln!("puddle: couldn't open the local pages: {e}"),
+    }
+}
+fn watch_key(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || loop { std::thread::sleep(Duration::from_secs(1)); let_in(&app, false); });
+}
+
 mod seal { include!(concat!(env!("OUT_DIR"), "/seal.rs")); }
 mod sign;
 mod place;
 
 const AGENT: &str = if DEV { "rip.puddle.mac.dev.collector" } else { "rip.puddle.mac.collector" };
 const BUNDLE_ID: &str = if DEV { "rip.puddle.mac.dev" } else { "rip.puddle.mac" };
-const AGENT_PLIST: u32 = 2;
+const AGENT_PLIST: u32 = 3;
 static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 extern "C" fn on_term(_: libc::c_int) { STOP.store(true, std::sync::atomic::Ordering::SeqCst); }
 fn stopping() -> bool { STOP.load(std::sync::atomic::Ordering::SeqCst) }
@@ -370,7 +396,7 @@ fn seal_check(res: &std::path::Path) -> String {
 }
 
 fn local(method: &str, path: &str) -> Option<String> {
-    http(API, method, path, "")
+    http(API, method, path, &local_key().map(|k| format!("Authorization: Bearer {k}\r\n")).unwrap_or_default())
 }
 
 fn http(host: &str, method: &str, path: &str, extra_headers: &str) -> Option<String> {
@@ -467,10 +493,15 @@ fn handle_link(app: &AppHandle, link: &str) {
     let get = |k: &str| u.query_pairs().find(|(key, _)| key == k).map(|(_, v)| v.into_owned()).unwrap_or_default();
     let enc = |v: String| v.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
     match u.host_str() {
-        Some("pair") => show_main(app, &format!("/?app&pair={}&url={}", enc(get("code")), enc(get("url")))),
+        Some("pair") => show_main(app, &format!("/?app&pair={}&url={}&nonce={}", enc(get("code")), enc(get("url")), enc(get("nonce")))),
+        Some("open") => open_view(app, &format!("{ME}{}", page_of(&get("to")))),
         Some("join") => show_main(app, &format!("/?app&join={}", enc(get("code")))),
         _ => {}
     }
+}
+
+fn page_of(to: &str) -> &str {
+    ["report", "work", "mac"].into_iter().find(|p| to.strip_prefix('/') == Some(p)).unwrap_or("")
 }
 
 static SPLASHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -497,7 +528,12 @@ fn url(path: &str) -> WebviewUrl {
 fn on_action(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'static {
     let app = app.clone();
     move |url: &tauri::Url| {
-        let Some(action) = url.path().strip_prefix("/__puddle/").or_else(|| url.path().strip_prefix("/__joule/")) else { return true };
+        let ours = local_page(url) || sites().iter().any(|s| site_page(url, s));
+        let Some(action) = action_of(url).filter(|_| ours) else {
+            if !ours && url.scheme() != "about" { open_outside(url); }
+            return ours || url.scheme() == "about";
+        };
+        if !local_page(url) && !site_action(action) { eprintln!("puddle: refused action {action} from another site"); return false; }
         if !action.starts_with("tray_") { eprintln!("puddle: action {action}"); }
         let app = app.clone();
         let action = action.to_string();
@@ -513,7 +549,7 @@ fn on_action(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'static {
             });
             return false;
         }
-        let _ = app.clone().run_on_main_thread(move || match action.as_str() {
+        let run = move || { let _ = app.clone().run_on_main_thread(move || match action.as_str() {
             "onboarding_done" => onboarding_done(app),
             "open_settings" => open_settings(app),
             "open_account" => open_view(&app, &format!("{ME}go?to=%2Fsettings")),
@@ -522,6 +558,7 @@ fn on_action(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'static {
             t if t.starts_with("tray_") => set_tray_frames(&app, &t[5..]),
             "open_me" => open_me(&app),
             "connect" => connect_in_browser(),
+            "let_in" => let_in(&app, true),
             t if t.starts_with("theme_") => set_theme(&t[6..]),
             "splash_done" => { mark("drawn"); write_launch(); paint_bg(&app) }
             "quit" => app.exit(0),
@@ -534,13 +571,65 @@ fn on_action(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'static {
             }
             "close_main" => if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); },
             "hide_popover" => if let Some(w) = app.get_webview_window("popover") { let _ = w.hide(); },
+            "show_popover" => if !app.get_webview_window("popover").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+                toggle_popover(&app, None)
+            },
             t if t.starts_with("popover_h_") => if let (Some(w), Ok(h)) = (app.get_webview_window("popover"), t[10..].parse::<f64>()) {
                 let _ = w.set_size(tauri::LogicalSize::new(POPOVER.0, h.clamp(240.0, 900.0)));
             },
             _ => eprintln!("puddle: unknown action"),
-        });
+        }); };
+        if local_page(url) { run() } else {
+            let page = url.clone();
+            std::thread::spawn(move || if service().is_some_and(|s| site_page(&page, &s)) { run() } else { eprintln!("puddle: refused action from another site") });
+        }
         false
     }
+}
+
+fn new_page(app: &AppHandle) -> impl Fn(tauri::Url, tauri::webview::NewWindowFeatures) -> tauri::webview::NewWindowResponse<tauri::Wry> + Send + 'static {
+    let app = app.clone();
+    move |url, _| {
+        if local_page(&url) { later(&app, move |app| open_view(&app, url.as_str())); } else { open_outside(&url); }
+        tauri::webview::NewWindowResponse::Deny
+    }
+}
+
+fn goes_outside(url: &tauri::Url) -> bool { matches!(url.scheme(), "https" | "http" | "mailto") }
+
+fn open_outside(url: &tauri::Url) {
+    if goes_outside(url) { let _ = std::process::Command::new("/usr/bin/open").arg(url.as_str()).spawn(); }
+}
+
+fn sites() -> Vec<String> {
+    let mut all: Vec<String> = bundle_res().and_then(|r| std::fs::read_to_string(r.join("companion").join("SERVICE")).ok()).unwrap_or_default().lines().map(str::to_string).collect();
+    all.extend(data_dir().and_then(|d| std::fs::read_to_string(d.join("url")).ok()));
+    if DEV { all.extend(option_env!("PUDDLE_DEV_SITE").map(str::to_string)); }
+    all.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+}
+
+fn action_of(url: &tauri::Url) -> Option<&str> {
+    url.path().strip_prefix("/__puddle/").or_else(|| url.path().strip_prefix("/__joule/"))
+}
+
+fn local_page(url: &tauri::Url) -> bool {
+    let own = |s: &str| s.parse::<tauri::Url>().is_ok_and(|o| o.origin() == url.origin());
+    url.scheme() == "http" && (own(&format!("http://{API}/")) || own(ME))
+}
+
+fn site_action(action: &str) -> bool {
+    action.starts_with("theme_") || action == "splash_done"
+}
+
+fn site_page(url: &tauri::Url, service: &str) -> bool {
+    service.parse::<tauri::Url>().is_ok_and(|s| matches!(s.scheme(), "https" | "http") && s.origin() == url.origin())
+}
+
+fn service() -> Option<String> {
+    local("GET", "/api/status")
+        .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
+        .and_then(|v| v["service"].as_str().map(str::to_string))
+        .filter(|u| u.starts_with("https://") || u.starts_with("http://127.0.0.1:") || u.starts_with("http://localhost:"))
 }
 
 fn main_window(app: &AppHandle) -> WebviewWindow {
@@ -549,13 +638,16 @@ fn main_window(app: &AppHandle) -> WebviewWindow {
     }
     let w = splash(WebviewWindowBuilder::new(app, "main", url("/?app")))
         .on_navigation(on_action(app))
+        .on_new_window(new_page(app))
         .title(if DEV { "Puddle Dev" } else { "Puddle" })
         .initialization_script(dev_mark())
         .theme(theme_now())
         .inner_size(440.0, 760.0)
         .resizable(true)
+        .visible(false)
         .build()
         .expect("main window");
+    follow_space(&w);
     let hide = w.clone();
     w.on_window_event(move |e| {
         if let WindowEvent::CloseRequested { api, .. } = e {
@@ -566,13 +658,85 @@ fn main_window(app: &AppHandle) -> WebviewWindow {
     w
 }
 
+fn native(w: &WebviewWindow) -> Option<Retained<NSWindow>> {
+    MainThreadMarker::new()?;
+    w.ns_window().ok().and_then(|p| unsafe { Retained::retain(p.cast::<NSWindow>()) })
+}
+
+fn middle(r: NSRect) -> NSPoint { NSPoint::new(r.origin.x + r.size.width / 2.0, r.origin.y + r.size.height / 2.0) }
+
+fn holds(r: NSRect, p: NSPoint) -> bool {
+    p.x >= r.origin.x && p.x < r.origin.x + r.size.width && p.y > r.origin.y && p.y <= r.origin.y + r.size.height
+}
+
+fn screen_at(p: NSPoint) -> Option<Retained<NSScreen>> {
+    let mtm = MainThreadMarker::new()?;
+    NSScreen::screens(mtm).iter().find(|s| holds(s.frame(), p)).or_else(|| NSScreen::mainScreen(mtm))
+}
+
+fn screen_id(s: &NSScreen) -> u32 {
+    s.deviceDescription().objectForKey(&NSString::from_str("NSScreenNumber")).and_then(|n| n.downcast::<NSNumber>().ok()).map_or(0, |n| n.unsignedIntValue())
+}
+
+fn target_screen(app: &AppHandle) -> Option<Retained<NSScreen>> {
+    let panel = app.get_webview_window("popover").filter(|w| w.is_visible().unwrap_or(false)).and_then(|w| native(&w));
+    screen_at(panel.map_or_else(NSEvent::mouseLocation, |n| middle(n.frame())))
+}
+
+fn centred(size: NSSize, area: NSRect) -> NSRect {
+    let size = NSSize::new(size.width.min(area.size.width), size.height.min(area.size.height));
+    let mid = middle(area);
+    NSRect::new(NSPoint::new((mid.x - size.width / 2.0).round(), (mid.y - size.height / 2.0).round()), size)
+}
+
+fn follow_space(w: &WebviewWindow) {
+    if let Some(n) = native(w) { n.setCollectionBehavior(n.collectionBehavior() | NSWindowCollectionBehavior::MoveToActiveSpace); }
+}
+
+fn bring_here(w: &WebviewWindow, target: Option<&NSScreen>) {
+    if let (Some(n), Some(t)) = (native(w), target) {
+        let away = screen_at(middle(n.frame())).is_none_or(|s| screen_id(&s) != screen_id(t));
+        if away && !n.styleMask().contains(NSWindowStyleMask::FullScreen) { n.setFrame_display(centred(n.frame().size, t.visibleFrame()), true); }
+    }
+    let _ = w.show();
+    let _ = w.set_focus();
+}
+
 fn show_main(app: &AppHandle, path: &str) {
+    let target = target_screen(app);
     let w = main_window(app);
     if path != "/?app" {
         let _ = w.navigate(format!("http://{API}{path}").parse().expect("valid url"));
     }
-    let _ = w.show();
-    let _ = w.set_focus();
+    bring_here(&w, target.as_deref());
+}
+
+fn panel_class() -> Option<&'static AnyClass> {
+    extern "C-unwind" fn yes(_: &AnyObject, _: Sel) -> Bool { Bool::YES }
+    AnyClass::get(c"PuddlePanel").or_else(|| {
+        let mut c = ClassBuilder::new(c"PuddlePanel", NSPanel::class())?;
+        unsafe { c.add_method(sel!(canBecomeKeyWindow), yes as extern "C-unwind" fn(_, _) -> _); }
+        c.add_ivar::<Bool>(c"focusable");
+        Some(c.register())
+    })
+}
+
+fn make_panel(n: &NSWindow) {
+    let (Some(mtm), Some(content)) = (MainThreadMarker::new(), n.contentView()) else { return };
+    let (object, first): (&AnyObject, _) = (n, n.firstResponder());
+    n.setContentView(Some(&NSView::new(mtm)));
+    std::mem::forget(n.retain());
+    match panel_class() {
+        Some(c) if c.instance_size() == object.class().instance_size() => { unsafe { AnyObject::set_class(object, c); } }
+        _ => eprintln!("puddle: the menu bar panel stays a plain window"),
+    }
+    n.setStyleMask(n.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+    n.setContentView(Some(&content));
+    n.makeFirstResponder(first.as_deref());
+    if n.respondsToSelector(sel!(_setPreventsActivation:)) { let _: () = unsafe { msg_send![n, _setPreventsActivation: true] }; }
+    n.setCollectionBehavior(NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary);
+    n.setHidesOnDeactivate(false);
+    n.setCanHide(false);
 }
 
 fn popover(app: &AppHandle) -> WebviewWindow {
@@ -582,6 +746,7 @@ fn popover(app: &AppHandle) -> WebviewWindow {
     let w = WebviewWindowBuilder::new(app, "popover", WebviewUrl::External(format!("{ME}popover?app").parse().expect("valid url")))
         .initialization_script(dev_mark())
         .on_navigation(on_action(app))
+        .on_new_window(new_page(app))
         .inner_size(POPOVER.0, POPOVER.1)
         .theme(theme_now())
         .transparent(true)
@@ -593,30 +758,69 @@ fn popover(app: &AppHandle) -> WebviewWindow {
         .visible(false)
         .build()
         .expect("popover window");
+    if let Some(n) = native(&w) { make_panel(&n); }
     let me = w.clone();
     w.on_window_event(move |e| {
-        if let WindowEvent::Focused(false) = e {
-            let _ = me.hide();
-        }
+        if let WindowEvent::Focused(false) = e { close_popover(&me); }
     });
     w
 }
 
-fn toggle_popover(app: &AppHandle, rect: Rect) {
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" { fn CGEventSourceCounterForEventType(state: i32, event: u32) -> u32; }
+fn presses() -> u32 { unsafe { CGEventSourceCounterForEventType(0, 1) } }
+static CLOSED_BY: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+
+fn close_popover(w: &WebviewWindow) {
+    if !w.is_visible().unwrap_or(false) { return; }
+    *CLOSED_BY.lock().unwrap() = Some(presses());
+    let _ = w.hide();
+}
+
+fn bar_icon(app: &AppHandle) -> Option<NSRect> {
+    app.tray_by_id("puddle")?.with_inner_tray_icon(|t| Some(t.ns_status_item()?.button(MainThreadMarker::new()?)?.window()?.frame())).ok().flatten()
+}
+
+fn icon_on(icon: NSRect, click: NSPoint, screen: NSRect) -> NSRect {
+    if holds(screen, middle(icon)) { return icon; }
+    NSRect::new(NSPoint::new(click.x - icon.size.width / 2.0, screen.origin.y + screen.size.height - icon.size.height), icon.size)
+}
+
+fn panel_spot(icon: NSRect, width: f64, screen: NSRect) -> NSPoint {
+    let (first, last) = (screen.origin.x, screen.origin.x + screen.size.width - width);
+    NSPoint::new((middle(icon).x - width / 2.0).min(last).max(first), icon.origin.y - 4.0 + POPOVER_MARGIN)
+}
+
+fn toggle_popover(app: &AppHandle, click: Option<(NSPoint, u32)>) {
     let w = popover(app);
-    if w.is_visible().unwrap_or(false) {
+    let (Some(n), Some(icon)) = (native(&w), bar_icon(app)) else { return };
+    let at = click.map_or_else(|| middle(icon), |(p, _)| p);
+    let Some(screen) = screen_at(at).map(|s| s.frame()) else { return };
+    let just_closed = click.is_some_and(|(_, press)| *CLOSED_BY.lock().unwrap() == Some(press));
+    if (just_closed || n.isVisible()) && holds(screen, middle(n.frame())) {
         let _ = w.hide();
         return;
     }
-    let scale = w.scale_factor().unwrap_or(2.0);
-    let pos = rect.position.to_physical::<f64>(scale);
-    let size = rect.size.to_physical::<f64>(scale);
-    let width = POPOVER.0 * scale;
-    let _ = w.set_position(PhysicalPosition::new((pos.x + size.width / 2.0 - width / 2.0).max(0.0), pos.y + size.height + (4.0 - POPOVER_MARGIN) * scale));
+    n.setFrameTopLeftPoint(panel_spot(icon_on(icon, at, screen), n.frame().size.width, screen));
     let _ = w.eval("window.puddleRefresh && window.puddleRefresh()");
-    let _ = w.show();
-    let _ = w.set_focus();
+    n.orderFrontRegardless();
+    if click.is_some() { n.makeKeyWindow(); }
 }
+
+#[cfg(target_os = "macos")]
+fn close_popover_on_click_away(app: &AppHandle) {
+    use objc2_app_kit::NSEventMask;
+    let app = app.clone();
+    let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSEvent>| {
+        if let Some(w) = app.get_webview_window("popover") { close_popover(&w); }
+    });
+    let mask = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+    if let Some(m) = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &block) { std::mem::forget(m); }
+    std::mem::forget(block);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn close_popover_on_click_away(_: &AppHandle) {}
 
 fn onboarding_done(app: AppHandle) {
     set_open_at_login(&app, true);
@@ -624,6 +828,8 @@ fn onboarding_done(app: AppHandle) {
     let Some(w) = app.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false)) else { open_me(&app); return };
     let (Ok(p0), Ok(s0)) = (w.outer_position(), w.inner_size()) else { let _ = w.hide(); open_me(&app); return };
     let to = me_frame(&w, p0, s0);
+    let scale = w.scale_factor().unwrap_or(2.0);
+    let place = (to.0 as f64 / scale, to.1 as f64 / scale, to.2 as f64 / scale, to.3 as f64 / scale);
     std::thread::spawn(move || {
         let steps = 26;
         for i in 1..=steps {
@@ -634,7 +840,7 @@ fn onboarding_done(app: AppHandle) {
             std::thread::sleep(std::time::Duration::from_millis(16));
         }
         let a = app.clone();
-        let _ = app.run_on_main_thread(move || open_view_at(&a, &format!("{ME}?hello"), Some(to)));
+        let _ = app.run_on_main_thread(move || open_view_at(&a, &format!("{ME}?hello"), Some(place)));
         std::thread::sleep(std::time::Duration::from_millis(400));
         let _ = w.hide();
         let _ = w.set_size(s0);
@@ -643,8 +849,10 @@ fn onboarding_done(app: AppHandle) {
 }
 
 fn me_frame(w: &WebviewWindow, p0: PhysicalPosition<i32>, s0: tauri::PhysicalSize<u32>) -> (i32, i32, u32, u32) {
-    if let Some(f) = saved_place(w) { return f; }
     let scale = w.scale_factor().unwrap_or(2.0);
+    if let Some((Some((x, y)), (width, height))) = native(w).and_then(|n| screen_at(middle(n.frame()))).and_then(|s| saved_place(&s)) {
+        return ((x * scale).round() as i32, (y * scale).round() as i32, (width * scale).round() as u32, (height * scale).round() as u32);
+    }
     let (mut width, mut height, bar, pad) = (1240.0 * scale, 860.0 * scale, 28.0 * scale, 24.0 * scale);
     let (cx, cy) = (p0.x as f64 + s0.width as f64 / 2.0, p0.y as f64 + (s0.height as f64 + bar) / 2.0);
     let Ok(Some(m)) = w.current_monitor() else { return ((cx - width / 2.0) as i32, (cy - height / 2.0) as i32, width as u32, height as u32) };
@@ -667,31 +875,52 @@ fn save_place(w: &WebviewWindow, open: bool) {
         if let (Ok(p), Ok(s)) = (w.outer_position(), w.inner_size()) {
             v["x"] = p.x.into(); v["y"] = p.y.into(); v["w"] = s.width.into(); v["h"] = s.height.into();
         }
+        if let Some((n, s)) = native(w).and_then(|n| screen_at(middle(n.frame())).map(|s| (n, s))) {
+            let (f, on, size) = (n.frame(), s.frame(), n.contentRectForFrameRect(n.frame()).size);
+            v["display"] = screen_id(&s).into();
+            v["left"] = (f.origin.x - on.origin.x).into(); v["top"] = (on.origin.y + on.size.height - f.origin.y - f.size.height).into();
+            v["width"] = size.width.into(); v["height"] = size.height.into();
+        }
     }
     v["open"] = open.into();
     let _ = std::fs::write(file, v.to_string());
 }
-fn on_screen(w: &WebviewWindow, x: i64, y: i64) -> bool {
-    w.available_monitors().unwrap_or_default().iter().any(|m| {
-        let (p, s) = (m.position(), m.size());
-        x + 40 >= p.x as i64 && x + 40 < p.x as i64 + s.width as i64 && y + 10 >= p.y as i64 && y + 10 < p.y as i64 + s.height as i64
-    })
+type Saved = (Option<(f64, f64)>, (f64, f64));
+fn place_on(v: &serde_json::Value, id: u32, scale: f64, (sx, sy, sw, sh): (f64, f64, f64, f64)) -> Option<Saved> {
+    let n = |k: &str| v[k].as_f64();
+    let (at, size) = match v["display"].as_u64() {
+        Some(d) => ((d == id as u64).then_some((sx + n("left")?, sy + n("top")?)), (n("width")?, n("height")?)),
+        None => (Some((n("x")? / scale, n("y")? / scale)), (n("w")? / scale, n("h")? / scale)),
+    };
+    Some((at.filter(|(x, y)| x + 40.0 >= sx && x + 40.0 < sx + sw && y + 10.0 >= sy && y + 10.0 < sy + sh), size))
 }
-fn saved_place(w: &WebviewWindow) -> Option<(i32, i32, u32, u32)> {
-    let v = read_place()?;
-    let (x, y, width, height) = (v["x"].as_i64()?, v["y"].as_i64()?, v["w"].as_u64()?, v["h"].as_u64()?);
-    on_screen(w, x, y).then_some((x as i32, y as i32, width as u32, height as u32))
+fn desk_top() -> f64 {
+    MainThreadMarker::new().and_then(|m| NSScreen::screens(m).firstObject()).map_or(0.0, |s| s.frame().size.height)
 }
-fn restore_place(w: &WebviewWindow) {
-    let Some(v) = read_place() else { return };
-    let (Some(x), Some(y), Some(width), Some(height)) = (v["x"].as_i64(), v["y"].as_i64(), v["w"].as_u64(), v["h"].as_u64()) else { return };
-    let _ = w.set_size(tauri::PhysicalSize::new(width as u32, height as u32));
-    if on_screen(w, x, y) { let _ = w.set_position(PhysicalPosition::new(x as i32, y as i32)); }
+fn saved_place(s: &NSScreen) -> Option<Saved> {
+    let f = s.frame();
+    place_on(&read_place()?, screen_id(s), s.backingScaleFactor(), (f.origin.x, desk_top() - f.origin.y - f.size.height, f.size.width, f.size.height))
+}
+fn put(n: &NSWindow, (x, y): (f64, f64), (width, height): (f64, f64)) {
+    n.setContentSize(NSSize::new(width, height));
+    n.setFrameTopLeftPoint(NSPoint::new(x, desk_top() - y));
+}
+fn restore_place(w: &WebviewWindow, target: Option<&NSScreen>) {
+    let (Some(n), Some(s)) = (native(w), target) else { return };
+    match saved_place(s) {
+        Some((Some(at), size)) => put(&n, at, size),
+        Some((None, (width, height))) => {
+            let size = n.frameRectForContentRect(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height))).size;
+            n.setFrame_display(centred(size, s.visibleFrame()), false);
+        }
+        None => {}
+    }
 }
 
 fn open_view(app: &AppHandle, url: &str) { open_view_at(app, url, None); }
 
-fn open_view_at(app: &AppHandle, url: &str, frame: Option<(i32, i32, u32, u32)>) {
+fn open_view_at(app: &AppHandle, url: &str, frame: Option<(f64, f64, f64, f64)>) {
+    let screen = target_screen(app);
     if let Some(p) = app.get_webview_window("popover") {
         let _ = p.hide();
     }
@@ -701,6 +930,7 @@ fn open_view_at(app: &AppHandle, url: &str, frame: Option<(i32, i32, u32, u32)>)
         Some(w) => { let _ = w.navigate(target); w }
         None => match splash(WebviewWindowBuilder::new(app, "view", WebviewUrl::External(target)).background_color(page_color(is_dark())))
             .on_navigation(on_action(app))
+            .on_new_window(new_page(app))
             .title(if DEV { "Puddle Dev" } else { "Puddle" })
         .initialization_script(dev_mark())
             .theme(theme_now())
@@ -711,7 +941,8 @@ fn open_view_at(app: &AppHandle, url: &str, frame: Option<(i32, i32, u32, u32)>)
             .build()
         {
             Ok(w) => {
-                restore_place(&w);
+                follow_space(&w);
+                restore_place(&w, screen.as_deref());
                 let me = w.clone();
                 w.on_window_event(move |e| match e {
                     WindowEvent::Moved(_) | WindowEvent::Resized(_) => save_place(&me, true),
@@ -724,12 +955,8 @@ fn open_view_at(app: &AppHandle, url: &str, frame: Option<(i32, i32, u32, u32)>)
             Err(e) => { eprintln!("puddle: window: {e}"); return; }
         },
     };
-    if let Some((x, y, width, height)) = frame {
-        let _ = w.set_size(tauri::PhysicalSize::new(width, height));
-        let _ = w.set_position(PhysicalPosition::new(x, y));
-    }
-    let _ = w.show();
-    let _ = w.set_focus();
+    if let (Some((x, y, width, height)), Some(n)) = (frame, native(&w)) { put(&n, (x, y), (width, height)); }
+    bring_here(&w, screen.as_deref().filter(|_| frame.is_none()));
     save_place(&w, true);
 }
 
@@ -738,13 +965,22 @@ fn open_me(app: &AppHandle) { open_view(app, ME); }
 
 fn open_dashboard(app: AppHandle) { open_view(&app, &format!("{ME}go?to=team")); }
 
+fn pair_nonce() -> Option<String> {
+    use base64::Engine;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut raw = [0u8; 24];
+    std::fs::File::open("/dev/urandom").ok()?.read_exact(&mut raw).ok()?;
+    let nonce = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw);
+    let file = data_dir()?.join("pair-nonce");
+    let _ = std::fs::remove_file(&file);
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(file).ok()?.write_all(nonce.as_bytes()).ok()?;
+    Some(nonce)
+}
+
 fn connect_in_browser() {
-    let service = local("GET", "/api/status")
-        .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
-        .and_then(|v| v["service"].as_str().map(str::to_string))
-        .filter(|u| u.starts_with("https://") || u.starts_with("http://127.0.0.1:") || u.starts_with("http://localhost:"));
-    let Some(service) = service else { eprintln!("puddle: no service address to connect to"); return };
-    let _ = std::process::Command::new("open").arg(format!("{}/get?connect=1", service.trim_end_matches('/'))).spawn();
+    let Some(service) = service() else { eprintln!("puddle: no service address to connect to"); return };
+    let Some(nonce) = pair_nonce() else { eprintln!("puddle: couldn't start connecting"); return };
+    let _ = std::process::Command::new("open").arg(format!("{}/get?connect=1&nonce={nonce}", service.trim_end_matches('/'))).spawn();
 }
 
 fn open_settings(app: AppHandle) {
@@ -824,7 +1060,7 @@ fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(&AppHandle) -> T +
 
 fn relaunch(bundle: &std::path::Path) {
     let _ = std::process::Command::new("/bin/sh").arg("-c")
-        .arg(format!("sleep 1; /usr/bin/open -n \"{}\"", bundle.display().to_string().replace('"', "\\\""))).spawn();
+        .arg("sleep 1; exec /usr/bin/open -n \"$1\"").arg("sh").arg(&bundle).spawn();
 }
 
 fn forget_everything() -> bool {
@@ -930,6 +1166,18 @@ fn any_window_visible(app: &AppHandle) -> bool {
     ["view", "main", "popover"].iter().any(|l| app.get_webview_window(l).and_then(|w| w.is_visible().ok()).unwrap_or(false))
 }
 
+fn report_window(app: &AppHandle, label: &str, target: u32) {
+    let (Some(n), Some(mtm)) = (app.get_webview_window(label).and_then(|w| native(&w)), MainThreadMarker::new()) else { return };
+    let f = n.frame();
+    eprintln!("selftest: {label} window {}", serde_json::json!({
+        "isVisible": n.isVisible(), "isOnActiveSpace": n.isOnActiveSpace(), "isKey": n.isKeyWindow(),
+        "screen": n.screen().map_or(0, |s| screen_id(&s)), "target": target,
+        "frame": [f.origin.x, f.origin.y, f.size.width, f.size.height],
+        "collectionBehavior": n.collectionBehavior().0, "styleMask": n.styleMask().0,
+        "isPanel": n.isKindOfClass(NSPanel::class()), "appActive": NSApplication::sharedApplication(mtm).isActive(),
+    }));
+}
+
 struct UpdateMenu { menu: Menu<tauri::Wry>, item: MenuItem<tauri::Wry>, shown: std::sync::Mutex<Option<String>> }
 struct CheckItem(MenuItem<tauri::Wry>);
 
@@ -1000,6 +1248,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
             mark("setup");
+            let updated = just_updated(app.handle());
             let collector = if settled { reconcile(&here) } else { eprintln!("puddle: running from a temporary place; nothing is registered"); "off".to_string() };
             mark("reconcile");
             let approval = collector == "approval";
@@ -1062,11 +1311,13 @@ fn main() {
                     });
                 })
                 .on_tray_icon_event(|tray, e| {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = e {
-                        later(tray.app_handle(), move |app| toggle_popover(&app, rect));
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                        let click = (NSEvent::mouseLocation(), presses());
+                        later(tray.app_handle(), move |app| toggle_popover(&app, Some(click)));
                     }
                 })
                 .build(app)?;
+            close_popover_on_click_away(app.handle());
             mark("menu");
 
             let child = if collector {
@@ -1123,7 +1374,7 @@ fn main() {
                         let theirs = st["built"].as_u64().unwrap_or(0);
                         if theirs > mine && mine > 0 {
                             if let Some(app_path) = std::env::current_exe().ok().and_then(|e| e.parent()?.parent()?.parent().map(|p| p.to_path_buf())) {
-                                let _ = std::process::Command::new("/bin/sh").arg("-c").arg(format!("sleep 1; /usr/bin/open -n \"{}\"", app_path.display().to_string().replace('"', "\\\""))).spawn();
+                                let _ = std::process::Command::new("/bin/sh").arg("-c").arg("sleep 1; exec /usr/bin/open -n \"$1\"").arg("sh").arg(&app_path).spawn();
                                 h.exit(0);
                             }
                         } else if mine > theirs && theirs > 0 { kickstart(true); }
@@ -1160,6 +1411,8 @@ fn main() {
             let handle = app.handle().clone();
             mark("tasks");
             popover(&handle);
+            let_in(&handle, true);
+            watch_key(&handle);
             mark("popover");
             let fresh = local("GET", "/api/status")
                 .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
@@ -1170,7 +1423,6 @@ fn main() {
             } else if fresh {
                 show_main(&handle, "/?app");
             } else {
-                let updated = just_updated(&handle);
                 if read_place().and_then(|v| v["open"].as_bool()).unwrap_or(!updated) { open_me(&handle); }
             }
             if std::env::var("PUDDLE_SELFTEST").as_deref() == Ok("team") {
@@ -1185,6 +1437,21 @@ fn main() {
                     let _ = h.run_on_main_thread(move || {
                         eprintln!("selftest: team window at {:?}, visible = {:?}", h3.get_webview_window("view").and_then(|w| w.url().ok()).map(|u| u.path().to_string()), h3.get_webview_window("view").map(|w| w.is_visible()));
                     });
+                });
+            } else if std::env::var("PUDDLE_SELFTEST").as_deref() == Ok("windows") {
+                let h = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(4));
+                    let target = on_main(&h, |a| {
+                        let target = target_screen(a).map_or(0, |s| screen_id(&s));
+                        if let Some(w) = a.get_webview_window("popover") { let _ = w.hide(); }
+                        toggle_popover(a, Some((NSEvent::mouseLocation(), presses())));
+                        target
+                    }).unwrap_or(0);
+                    std::thread::sleep(Duration::from_secs(1));
+                    on_main(&h, move |a| { report_window(a, "popover", target); open_me(a); });
+                    std::thread::sleep(Duration::from_secs(3));
+                    on_main(&h, move |a| report_window(a, "view", target));
                 });
             } else if let Some(t) = std::env::var("PUDDLE_SELFTEST").ok().filter(|t| ["remove", "remove-all", "move"].contains(&t.as_str())) {
                 let h = handle.clone();
@@ -1205,6 +1472,7 @@ fn main() {
                     std::thread::sleep(Duration::from_secs(5));
                     let h2 = h.clone();
                     let _ = h.run_on_main_thread(move || {
+                        show_main(&h2, "/?app");
                         let w = main_window(&h2);
                         eprintln!("selftest: main visible before = {:?}", w.is_visible());
                         let _ = w.eval("location.href = '/__puddle/onboarding_done'");
@@ -1230,7 +1498,10 @@ fn main() {
         .run(|app, event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
-                if !["view", "main"].iter().any(|l| app.get_webview_window(l).and_then(|w| w.is_visible().ok()).unwrap_or(false)) { open_me(app); }
+                match ["view", "main"].iter().find_map(|l| app.get_webview_window(l).filter(|w| w.is_visible().unwrap_or(false))) {
+                    Some(w) => bring_here(&w, target_screen(app).as_deref()),
+                    None => open_me(app),
+                }
             }
             if let tauri::RunEvent::Exit = event {
                 if let Some(c) = app.try_state::<Companion>() {
@@ -1238,4 +1509,89 @@ fn main() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn r(x: f64, y: f64, w: f64, h: f64) -> NSRect { NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)) }
+    const LAPTOP: (f64, f64, f64, f64) = (0.0, 0.0, 1512.0, 982.0);
+    fn spot(icon: NSRect, click: (f64, f64), screen: NSRect) -> (f64, f64) {
+        let p = panel_spot(icon_on(icon, NSPoint::new(click.0, click.1), screen), 328.0, screen);
+        (p.x, p.y)
+    }
+    #[test]
+    fn panel_opens_under_the_icon_on_every_display() {
+        let laptop = r(0.0, 0.0, 1512.0, 982.0);
+        let icon = r(1000.0, 945.0, 30.0, 37.0);
+        assert_eq!(spot(icon, (1010.0, 960.0), laptop), (851.0, 955.0));
+        assert_eq!(spot(r(1490.0, 945.0, 30.0, 37.0), (1500.0, 960.0), laptop), (1184.0, 955.0));
+        assert_eq!(spot(r(-1000.0, 1056.0, 30.0, 24.0), (-990.0, 1070.0), r(-1920.0, 0.0, 1920.0, 1080.0)), (-1149.0, 1066.0));
+        assert_eq!(spot(icon, (-1900.0, 1070.0), r(-1920.0, 0.0, 1920.0, 1080.0)), (-1920.0, 1053.0));
+        assert_eq!(spot(icon, (900.0, 2400.0), r(-200.0, 982.0, 2560.0, 1440.0)), (736.0, 2395.0));
+    }
+    #[test]
+    fn a_click_on_the_top_edge_belongs_to_that_display() {
+        assert!(holds(r(0.0, 0.0, 1512.0, 982.0), NSPoint::new(700.0, 982.0)));
+        assert!(!holds(r(0.0, 982.0, 1512.0, 982.0), NSPoint::new(700.0, 982.0)));
+        assert!(!holds(r(0.0, 0.0, 1512.0, 982.0), NSPoint::new(-1.0, 500.0)));
+    }
+    #[test]
+    fn windows_centre_and_fit_the_display() {
+        let c = centred(NSSize::new(1240.0, 888.0), r(-1920.0, 0.0, 1920.0, 1055.0));
+        assert_eq!((c.origin.x, c.origin.y, c.size.width, c.size.height), (-1580.0, 84.0, 1240.0, 888.0));
+        let c = centred(NSSize::new(3000.0, 2000.0), r(0.0, 982.0, 1280.0, 700.0));
+        assert_eq!((c.origin.x, c.origin.y, c.size.width, c.size.height), (0.0, 982.0, 1280.0, 700.0));
+    }
+    #[test]
+    fn saved_place_is_kept_on_its_own_display_only() {
+        let left = (-1920.0, 0.0, 1920.0, 1080.0);
+        let new = serde_json::json!({ "x": 1, "y": 1, "w": 1, "h": 1, "display": 2, "left": 100.0, "top": 50.0, "width": 1240.0, "height": 860.0 });
+        assert_eq!(place_on(&new, 2, 1.0, left), Some((Some((-1820.0, 50.0)), (1240.0, 860.0))));
+        assert_eq!(place_on(&new, 1, 2.0, LAPTOP), Some((None, (1240.0, 860.0))));
+        assert_eq!(place_on(&new, 2, 1.0, (0.0, 0.0, 100.0, 50.0)), Some((None, (1240.0, 860.0))));
+        let old = serde_json::json!({ "x": 200, "y": 100, "w": 2480, "h": 1720, "open": true });
+        assert_eq!(place_on(&old, 1, 2.0, LAPTOP), Some((Some((100.0, 50.0)), (1240.0, 860.0))));
+        assert_eq!(place_on(&old, 2, 1.0, left).map(|p| p.0), Some(None));
+        assert_eq!(place_on(&serde_json::json!({ "open": true }), 1, 2.0, LAPTOP), None);
+    }
+    fn u(s: &str) -> tauri::Url { s.parse().expect("url") }
+    fn act(s: &str, service: &str) -> bool {
+        let url = u(s);
+        action_of(&url).is_some_and(|a| local_page(&url) || (site_action(a) && site_page(&url, service)))
+    }
+    #[test]
+    fn actions_only_from_own_pages() {
+        let site = "https://puddle.example";
+        let api = format!("http://{API}/__puddle/uninstall?history=1");
+        assert!(act(&api, site));
+        assert!(act(&format!("{ME}__joule/open_me"), site));
+        assert!(act(&format!("{ME}__puddle/tray_1.2"), site));
+        assert!(!act("https://evil.example/__puddle/uninstall?history=1", site));
+        assert!(!act("http://127.0.0.1:4599/__puddle/uninstall", site));
+        assert!(!act("http://127.0.0.1:4612/__puddle/uninstall", site));
+        assert!(!act(&api.replace("http://", "https://"), site));
+        assert!(!act("http://127.0.0.1.evil.example/__puddle/uninstall", site));
+        assert!(!act(&format!("http://{API}@evil.example/__puddle/uninstall?history=1"), site));
+        assert!(!act("http://localhost:4600/__puddle/uninstall", site));
+        assert!(act("https://puddle.example/__joule/theme_dark", site));
+        assert!(act("https://puddle.example/__puddle/splash_done", site));
+        assert!(!act("https://puddle.example/__puddle/uninstall?history=1", site));
+        assert!(!act("https://puddle.example/__puddle/move_to_applications", site));
+        assert!(!act("https://puddle.example/__puddle/quit", site));
+        assert!(!act("https://evil.example/__joule/theme_dark", site));
+        assert!(!act("http://puddle.example/__joule/theme_dark", site));
+        assert!(action_of(&u("https://evil.example/settings")).is_none());
+    }
+    #[test]
+    fn links_out_of_the_app_are_web_links_only() {
+        for s in ["https://evil.example/", "http://127.0.0.1:4599/", "mailto:a@b.example"] { assert!(goes_outside(&u(s)) && !local_page(&u(s)), "{s}"); }
+        for s in ["file:///etc/passwd", "puddle://pair?code=x", "javascript:alert(1)", "data:text/html,x"] { assert!(!goes_outside(&u(s)), "{s}"); }
+        assert!(local_page(&u(ME)));
+        assert!(!site_page(&u("https://puddle.example.evil.example/"), "https://puddle.example"));
+    }
+    #[test]
+    fn open_links_reach_known_pages_only() {
+        assert_eq!([page_of("/report"), page_of("/work"), page_of("/go"), page_of("//evil.example"), page_of("/../x"), page_of("report"), page_of("")], ["report", "work", "", "", "", "", ""]);
+    }
 }

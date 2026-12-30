@@ -64,7 +64,7 @@
     new PerformanceObserver((list) => {
       for (const r of list.getEntries()) {
         const u = new URL(r.name, location.href);
-        if (!u.pathname.startsWith('/api/') || u.pathname === '/api/perf') continue;
+        if (!u.pathname.startsWith('/api/') || ['/api/perf', '/api/catchup'].includes(u.pathname)) continue;
         put({ kind: 'request', label: u.pathname + (u.searchParams.get('parts') ? '?parts' : '') + (u.searchParams.get('user') ? '?user' : '') + (u.searchParams.get('demo') ? '?demo' : ''),
           ms: Math.round(r.duration), kb: Math.round((r.transferSize || r.encodedBodySize || 0) / 1024), at: Math.round(r.startTime), ...serverSide(r) });
       }

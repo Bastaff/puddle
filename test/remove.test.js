@@ -28,7 +28,7 @@ test('where a copy of Puddle runs from: only a permanent place may register anyt
   assert.equal(bundleOf('/usr/local/bin/node'), null);
 });
 
-test('off removes what Puddle made: a Codex config it created, and old backups that would bring back stale settings', () => {
+test('off removes what Puddle made: a Codex config it created, and old backups', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-rm-'));
   try {
     fs.mkdirSync(path.join(home, '.claude')); fs.mkdirSync(path.join(home, '.codex'));
@@ -42,7 +42,7 @@ test('off removes what Puddle made: a Codex config it created, and old backups t
     fs.writeFileSync(path.join(home, '.puddle/claude-settings.backup'), '{"old":true}');
     fs.writeFileSync(path.join(home, '.puddle/codex-config.backup'), 'old = 1\n');
     plugin(home, 'off');
-    assert.deepEqual(fs.readdirSync(path.join(home, '.puddle')).filter((f) => /backup|statusline/.test(f)), [], 'no stale backups left to restore later');
+    assert.deepEqual(fs.readdirSync(path.join(home, '.puddle')).filter((f) => /backup|statusline/.test(f)), [], 'no backups left');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 

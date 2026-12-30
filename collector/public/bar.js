@@ -32,7 +32,7 @@
   const teamHere = q.get('team') || (location.pathname.match(/^\/team\/([0-9a-f-]{36})/) || [])[1] || null;
   const here = page === 'me' ? 'me' : page === 'settings' ? 'settings'
     : q.get('demo') === '1' ? (q.get('crew') ? '' : 'demo') : teamHere ? 'team:' + teamHere
-    : !helper && ['/', '/person', '/project', '/work'].includes(location.pathname) ? 'me' : '';
+    : !helper && ['/', '/person', '/project', '/work', '/releases'].includes(location.pathname) ? 'me' : '';
 
   const I = {
     learn: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="10" opacity=".28"/><path d="M9 9.4a3 3 0 1 1 4.3 2.7c-.9.5-1.3 1.1-1.3 2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="17.6" r="1.6"/></svg>',
@@ -43,6 +43,7 @@
   };
 
   const work = ['/work', '/project'].includes(location.pathname);
+  const sharePage = !helper && page === 'person' && location.pathname === '/' && !q.get('demo');
   const has = { share: page === 'me', demo: page === 'team' && document.body?.hasAttribute('data-demo'), arrange: dash, learn: dash, sound: page === 'team', range: dash || work };
   const ranges = [['1d', '1D', 'One day'], ['7d', '7D', 'Last 7 days'], ['30d', '30D', 'Last 30 days'], ['90d', '90D', 'Last 90 days']];
   const rangeNow = (() => { try { const r = page === 'team' ? JSON.parse(store.get('cu2') || '{}').range || '7d' : (work && ranges.some(([k]) => k === q.get('range')) ? q.get('range') : sessionStorage.getItem('pv-range') || '7d'); return r === 'today' ? '7d' : r; } catch { return '7d'; } })();
@@ -56,13 +57,13 @@
 <span class="bar-gap"></span>
 <span class="bar-tools">
 <button class="pill status" id="status" type="button" data-learn="bar:health" aria-live="polite" hidden><i class="dot"></i><span>…</span></button>
-${has.range ? `<span class="range-pick" data-learn="bar:range"><button type="button" class="day-step" id="day-prev" aria-label="Previous day" title="Previous day" hidden>‹</button><button type="button" class="rp-btn" id="range-btn" aria-haspopup="menu" aria-expanded="false" title="Date range"><span class="rp-now">${(ranges.find((r) => r[0] === rangeNow) || ranges[1])[1]}</span>${CARET}</button><nav class="rp-menu" id="range" aria-label="Date range" role="menu" hidden>${ranges.map(([k, l, long]) => `<button type="button" role="menuitemradio" data-r="${k}" aria-pressed="${k === rangeNow}"><b>${l}</b><span>${long}</span></button>`).join('')}</nav><button type="button" class="day-step" id="day-next" aria-label="Next day" title="Next day" hidden>›</button></span>` : ''}
-${has.demo ? `<button class="pill demo-btn" id="demo-btn" type="button" data-act="demo" data-tuck="5" aria-pressed="false" data-learn="bar:demo" title="A synthetic demo team to try things on. Your data is untouched.">Demo</button>` : ''}
-${has.share ? `<button class="pill primary" id="share-live" type="button" data-tuck="5" title="A public page of your own agent work, live">Share live</button>` : ''}
-${has.arrange ? `<button class="icon-btn lay-btn" id="arrange-btn" type="button" data-tuck="3" aria-pressed="false" aria-label="Arrange" data-learn="bar:arrange" title="Arrange the page: move, resize and hide cards">${I.grid}<span class="lay-n" hidden></span></button>` : ''}
-${has.learn ? `<button class="icon-btn learn-btn" id="learn-btn" type="button" data-tuck="2" aria-pressed="false" aria-label="Explain this page" data-learn="bar:learn" title="Explain this page">${I.learn}</button>` : ''}
-${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" data-tuck="1" aria-pressed="false" aria-label="Sounds" data-learn="bar:sound" title="Sounds">${I.sound}</button>` : ''}
-<button class="icon-btn theme-btn" id="theme-btn" type="button" data-tuck="4" aria-label="Theme" title="Theme" data-learn="bar:theme">${I.theme}</button>
+${has.range ? `<span class="range-pick" data-learn="bar:range"><button type="button" class="day-step" id="day-prev" data-tuck="days" aria-label="Previous day" title="Previous day" hidden>‹</button><button type="button" class="rp-btn" id="range-btn" aria-haspopup="menu" aria-expanded="false" title="Date range"><span class="rp-now">${(ranges.find((r) => r[0] === rangeNow) || ranges[1])[1]}</span>${CARET}</button><nav class="rp-menu" id="range" aria-label="Date range" role="menu" hidden>${ranges.map(([k, l, long]) => `<button type="button" role="menuitemradio" data-r="${k}" aria-pressed="${k === rangeNow}"><b>${l}</b><span>${long}</span></button>`).join('')}</nav><button type="button" class="day-step" id="day-next" data-tuck="days" aria-label="Next day" title="Next day" hidden>›</button></span>` : ''}
+${has.demo ? `<button class="pill demo-btn" id="demo-btn" type="button" data-act="demo" data-tuck="demo" aria-pressed="false" data-learn="bar:demo" title="Demo">Demo</button>` : ''}
+${has.share ? `<button class="pill primary" id="share-live" type="button" data-tuck="share" title="Share">Share live</button>` : ''}${sharePage ? `<a class="pill primary" id="share-page" data-tuck="share" href="/settings/sharing" title="Share">Share</a>` : ''}
+${has.arrange ? `<button class="icon-btn lay-btn" id="arrange-btn" type="button" data-tuck="arrange" aria-pressed="false" aria-label="Arrange" data-learn="bar:arrange" title="Arrange">${I.grid}<span class="lay-n" hidden></span></button>` : ''}
+${has.learn ? `<button class="icon-btn learn-btn" id="learn-btn" type="button" data-tuck="learn" aria-pressed="false" aria-label="Explain this page" data-learn="bar:learn" title="Learn">${I.learn}</button>` : ''}
+${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" data-tuck="sound" aria-pressed="false" aria-label="Sounds" data-learn="bar:sound" title="Sounds">${I.sound}</button>` : ''}
+<button class="icon-btn theme-btn" id="theme-btn" type="button" data-tuck="theme" aria-label="Theme" title="Theme" data-learn="bar:theme">${I.theme}</button>
 <span class="you-wrap" hidden><button class="icon-btn you-btn${here === 'settings' ? ' on' : ''}" id="you-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="you-pk" aria-label="Settings" title="Settings"><span></span></button></span>
 <a class="icon-btn settings-btn${here === 'settings' ? ' on' : ''}" id="settings-btn" href="${settingsHref}" aria-label="Settings" title="Settings"${here === 'settings' ? ' aria-current="page"' : ''}>${I.gear}</a>
 <button class="icon-btn more-btn${here === 'settings' ? ' on' : ''}" id="more-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Settings and more" title="Settings and more" hidden>${I.gear}${CARET}</button>
@@ -112,7 +113,7 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
   function teamMenu(teams, demo) {
     const menu = Object.assign(document.createElement('div'), { className: 'place-menu', role: 'menu' });
     const search = teams.length >= 8;
-    menu.innerHTML = `${search ? '<input class="pm-find" type="search" placeholder="Find a team" aria-label="Find a team">' : ''}
+    menu.innerHTML = `${bar.classList.contains('fold') ? `<a role="menuitem" href="${esc(meHref)}" data-k="me" class="${here === 'me' ? 'on' : ''}"${here === 'me' ? ' aria-current="page"' : ''}>Me</a><div class="pm-sep"></div>` : ''}${search ? '<input class="pm-find" type="search" placeholder="Find a team" aria-label="Find a team">' : ''}
       <div class="pm-list">${teams.map((t) => `<a role="menuitem" href="${teamHref(t)}" data-k="team:${esc(t.id)}" data-name="${esc(t.name.toLowerCase())}" class="${here === 'team:' + t.id ? 'on' : ''}"${here === 'team:' + t.id ? ' aria-current="page"' : ''}>${esc(t.name)}</a>`).join('')}</div>
       <div class="pm-sep"></div>
       ${demo ? `<a role="menuitem" href="${site('/?demo=1')}" data-k="demo" class="${here === 'demo' ? 'on' : ''}"${here === 'demo' ? ' aria-current="page"' : ''}>Demo team</a>` : ''}
@@ -132,13 +133,13 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
     let html = link(meHref, 'Me', 'me');
     for (const t of teams) if (t === shown || t.canView !== false) html += link(teamHref(t), `<span class="pl-name">${esc(t.name)}</span>`, 'team:' + t.id, t === shown ? 'team' : 'team extra', t.name);
     if (teams.length || d?.demo) html += `<button type="button" class="caret" aria-haspopup="menu" aria-expanded="false" aria-label="${teams.length > 1 ? `All ${teams.length} teams` : 'Teams'}" title="${teams.length > 1 ? `All ${teams.length} teams` : 'Teams'} · start a team">${CARET}</button>`;
-    else if (d && d.signedOut && d.signIn) html += `<a href="${esc(d.signIn)}" data-k="signin" class="add" title="Sign in to start or join a team">+ Team</a>`;
-    else if (d && !d.signedOut) html += link(site('/team/new'), '+ Team', 'start', 'add', 'Start a team');
+    else if (d && d.signedOut && d.signIn) html += `<a href="${esc(d.signIn)}" data-k="signin" class="add" title="Sign in to start or join a team">+<span> Team</span></a>`;
+    else if (d && !d.signedOut) html += link(site('/team/new'), '+<span> Team</span>', 'start', 'add', 'Start a team');
     nav.innerHTML = html;
     const caret = nav.querySelector('.caret'); if (caret) popup(caret, () => teamMenu(teams, d?.demo));
     paintOffline();
-    fit();
     if (trailOn) paintTrail();
+    fit();
   }
   let known = null; try { known = JSON.parse(store.get('puddle-nav') || 'null'); } catch {}
 
@@ -147,10 +148,11 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
     const pop = popup(rpBtn, () => ({ panel: rp, first: rp.querySelector('[aria-pressed="true"]') }));
     const prev = bar.querySelector('#day-prev'), next = bar.querySelector('#day-next'), W = () => globalThis.PuddleWhen;
     const label = (refit) => {
-      const b = rp.querySelector('[aria-pressed="true"]'), day = b?.dataset.r === '1d' && W();
-      if (b) rpBtn.querySelector('.rp-now').textContent = day ? W().dayLabel() : b.querySelector('b').textContent;
+      const b = rp.querySelector('[aria-pressed="true"]'), day = b?.dataset.r === '1d' && W(), now = rpBtn.querySelector('.rp-now'), text = day ? W().dayLabel() : b?.querySelector('b').textContent ?? now.textContent;
+      const same = now.textContent === text && prev.hidden === !day;
+      if (!same) now.textContent = text;
       prev.hidden = next.hidden = !day; next.disabled = Boolean(day) && W().dayOff() >= 0;
-      if (refit === true) fit();
+      if (refit === true && !same) fit();
     };
     const step = (n) => { if (prev.hidden || (n > 0 && next.disabled)) return; W().setDay(W().dayOff() + n); label(true); };
     prev.onclick = () => step(-1); next.onclick = () => step(1);
@@ -162,7 +164,7 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
   }
 
   const more = bar.querySelector('#more-btn'), settingsBtn = bar.querySelector('#settings-btn');
-  const tools = [...bar.querySelectorAll('[data-tuck]')].sort((a, b) => a.dataset.tuck - b.dataset.tuck);
+  const tools = [...bar.querySelectorAll('[data-tuck]')];
   const pressed = (el) => el.getAttribute('aria-pressed') === 'true';
   const CHECK = '<i class="gm-on" aria-hidden="true">✓</i>';
   function gearMenu() {
@@ -171,10 +173,10 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
     return { panel: m, owned: true };
   }
   function fillMenu(m, { done, colour = null }) {
-    const row = (el, label, extra = '') => `<button type="button" role="menuitem" data-for="${el.id}"${el.getAttribute('aria-disabled') === 'true' ? ' aria-disabled="true"' : ''}><span>${label}</span>${extra}</button>`;
+    const row = (el, label, extra = '') => `<button type="button" role="menuitem" data-for="${el.id}"${el.disabled || el.getAttribute('aria-disabled') === 'true' ? ' aria-disabled="true"' : ''}><span>${label}</span>${extra}</button>`;
     const theme = globalThis.PuddleTheme?.get?.() || 'auto';
-    const LABELS = { 'arrange-btn': 'Arrange this page', 'learn-btn': 'Explain this page', 'demo-btn': 'Demo team', 'share-live': 'Share live' };
-    const items = tools.filter((el) => el.classList.contains('tucked')).sort((a, b) => [...bar.querySelectorAll('[data-tuck]')].indexOf(a) - [...bar.querySelectorAll('[data-tuck]')].indexOf(b)).map((el) =>
+    const LABELS = { 'arrange-btn': 'Arrange this page', 'learn-btn': 'Explain this page', 'demo-btn': 'Demo team', 'share-live': 'Share live', 'share-page': 'Share', 'day-prev': 'Previous day', 'day-next': 'Next day' };
+    const items = tools.filter((el) => el.classList.contains('tucked') && !el.hidden).map((el) =>
       el.id === 'theme-btn' ? `<div class="gm-theme" role="group" aria-label="Theme"><span>Theme</span><span class="gm-seg">${['auto', 'light', 'dark'].map((t) => `<button type="button" role="menuitemradio" data-pick-theme="${t}" aria-pressed="${t === theme}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</span></div>`
         : el.id === 'sound-btn' ? row(el, 'Sounds', `<em>${pressed(el) ? 'On' : 'Off'}</em>`)
           : row(el, LABELS[el.id] || el.getAttribute('aria-label') || el.textContent.trim(), pressed(el) ? CHECK : ''));
@@ -192,52 +194,58 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
   }
   popup(more, gearMenu);
   const youWrap = bar.querySelector('.you-wrap'), you = bar.querySelector('#you-btn');
+  const paintPhoto = (src) => { const was = you.querySelector('img'); if (was?.getAttribute('src') === src) return; was?.remove(); if (src) you.append(Object.assign(new Image(), { alt: '', onerror() { this.remove(); }, src })); };
+  const myPhoto = () => (helper ? globalThis.PuddleColour?.photo?.() : known?.photo) || null;
   const signed = () => !youWrap.hidden;
   const markMore = () => { const lit = tools.some((el) => el.classList.contains('tucked') && el.id !== 'sound-btn' && pressed(el)); more.classList.toggle('lit', lit); you.classList.toggle('lit', lit); };
   new MutationObserver(markMore).observe(bar, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
 
-  const sub = Object.assign(document.createElement('nav'), { className: 'subbar', id: 'trail' });
+  const sub = Object.assign(document.createElement('nav'), { className: 'subbar', id: 'trail' }), backTo = Object.assign(document.createElement('a'), { className: 'sb-back' });
   sub.setAttribute('aria-label', 'You are here');
-  top.append(sub);
-  const under = ['/project', '/work'].includes(location.pathname) || (location.pathname === '/person' && q.has('user'));
-  let trailOn = under, title = location.pathname === '/work' ? 'Conversations'
+  bar.before(backTo); bar.after(sub);
+  const under = ['/project', '/work', '/releases'].includes(location.pathname) || (location.pathname === '/person' && q.has('user'));
+  let trailOn = under, title = location.pathname === '/work' ? 'Conversations' : location.pathname === '/releases' ? 'Releases'
     : location.pathname === '/project' ? (q.get('p') || '').split(/[\\/]/).filter(Boolean).pop() || null : null;
-  const CHEV = '<svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><path d="M7.5 2.5 2.5 8l5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  backTo.innerHTML = '<svg viewBox="0 0 10 16" aria-hidden="true"><path d="M7.5 2.5 2.5 8l5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   function paintTrail() {
-    sub.hidden = !trailOn; if (!trailOn) { sub.innerHTML = ''; return; }
+    sub.hidden = backTo.hidden = !trailOn; top.classList.toggle('trailed', trailOn); if (!trailOn) { sub.innerHTML = ''; return; }
     const steps = []; let u = new URL(location.href);
     for (let i = 0; i < 4; i++) {
-      const b = u.searchParams.get('back'); if (!b || !b.startsWith('/') || b.startsWith('//') || b.startsWith('/\\')) break;
-      const next = new URL(b, location.origin); if (next.pathname === '/' || next.pathname === '/demo' || /^\/team\/[^/]+\/?$/.test(next.pathname)) break;
+      const b = u.searchParams.get('back'); if (!b || !b.startsWith('/') || b.startsWith('//') || /[\u0000-\u001f\u007f\\]/.test(b)) break;
+      const next = new URL(b, location.origin); if (next.origin !== location.origin || next.pathname === '/' || next.pathname === '/demo' || /^\/team\/[^/]+\/?$/.test(next.pathname)) break;
       steps.unshift({ href: b, label: (u.searchParams.get('bt') || 'Back').slice(0, 40) }); u = next;
     }
     const tid = here.startsWith('team:') ? here.slice(5) : null;
     const place = q.get('demo') === '1' ? { href: q.get('crew') === 'home' ? '/demo' : '/?demo=1', label: 'Demo team' }
       : tid ? { href: site(((s) => (s ? `/team/${s}` : `/?team=${tid}`))((known?.teams || []).find((t) => t.id === tid)?.slug)), label: (known?.teams || []).find((t) => t.id === tid)?.name || 'Team' } : { href: meHref, label: 'Me' };
-    steps.unshift(place);
-    const prev = steps[steps.length - 1];
-    sub.innerHTML = `<div class="sb-in"><a class="sb-back" href="${esc(prev.href)}" title="Back to ${esc(prev.label)}">${CHEV}<span>Back</span></a>
-      <ol class="sb-path">${steps.map((x) => `<li><a href="${esc(x.href)}">${esc(x.label)}</a></li>`).join('')}<li aria-current="page">${title ? `<span>${esc(title)}</span>` : '<span class="sb-wait" aria-label="Loading"></span>'}</li></ol></div>`;
+    const prev = steps.at(-1) || place;
+    if (here !== 'me' && !tid) steps.unshift(place);
+    backTo.setAttribute('href', prev.href); backTo.title = `Back to ${prev.label}`; backTo.setAttribute('aria-label', backTo.title);
+    sub.innerHTML = `<ol class="sb-path">${steps.map((x) => `<li${x.label.length < 8 ? ' class="sb-s"' : ''}><a href="${esc(x.href)}"><span>${esc(x.label)}</span></a></li>`).join('')}<li class="sb-here" aria-current="page">${title ? `<span>${esc(title)}</span>` : '<span class="sb-wait" aria-label="Loading"></span>'}</li></ol>`;
   }
-  sub.addEventListener('click', (e) => { const a = e.target.closest('a'); if (a && !(e.metaKey || e.ctrlKey || e.shiftKey || e.button)) opening(); });
+  for (const el of [backTo, sub]) el.addEventListener('click', (e) => { const a = e.target.closest('a'); if (a && !(e.metaKey || e.ctrlKey || e.shiftKey || e.button)) opening(); });
   paintTrail();
 
-  const over = () => bar.scrollWidth > bar.clientWidth + 1 || (!bar.classList.contains('tight') && nav.scrollWidth > nav.clientWidth + 1);
-  const tuck = (el) => () => el.classList.add('tucked');
-  const narrower = [...tools.map(tuck), () => bar.classList.add('quiet'), () => bar.classList.add('squeeze'), () => bar.classList.add('mark-only'), () => bar.classList.add('tight')];
+  const toolbox = bar.querySelector('.bar-tools');
+  const over = () => toolbox.getBoundingClientRect().right > bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight) + 0.5 || nav.scrollWidth > nav.clientWidth + 1;
+  const tuck = (k) => () => { for (const el of tools) if (el.dataset.tuck === k) { el.classList.add('tucked'); more.hidden = signed(); settingsBtn.hidden = true; } };
+  const STAGES = ['quiet', 'mark-only', 'squeeze', 'fold', 'tight', 'no-mark', 'bare'];
+  const stage = (c) => () => bar.classList.add(c);
+  const narrower = [tuck('sound'), tuck('learn'), stage('quiet'), stage('mark-only'), tuck('theme'), stage('squeeze'), tuck('arrange'), tuck('demo'), tuck('share'),
+    stage('fold'), tuck('days'), stage('tight'), stage('no-mark'), stage('bare')];
   function fit() {
-    bar.classList.remove('quiet', 'squeeze', 'mark-only', 'tight'); for (const el of tools) el.classList.remove('tucked');
+    bar.classList.remove(...STAGES); for (const el of tools) el.classList.remove('tucked');
     more.hidden = true; settingsBtn.hidden = signed();
     const extra = [...nav.querySelectorAll('a.extra')];
     for (const a of extra) a.classList.remove('gone');
     for (const a of extra.reverse()) { if (!over()) break; a.classList.add('gone'); }
-    for (let i = 0; i < narrower.length && over(); i++) {
-      narrower[i]();
-      if (i < tools.length) { more.hidden = signed(); settingsBtn.hidden = true; }
-    }
+    for (const step of narrower) { if (!over()) break; step(); }
+    const path = sub.firstElementChild, steps = path ? [...path.children] : [];
+    for (const li of steps) li.classList.remove('gone');
+    for (const li of steps.slice(0, -1)) { if (path.scrollWidth <= path.clientWidth + 1) break; li.classList.add('gone'); }
     markMore();
   }
-  if (typeof ResizeObserver === 'function') { let w = 0; new ResizeObserver(([e]) => { const nw = Math.round(e.contentRect.width); if (nw !== w) { w = nw; if (openPop) closePop(); fit(); } }).observe(bar); }
+  if (typeof ResizeObserver === 'function') { let w = ''; new ResizeObserver(([e]) => { const nw = `${Math.round(e.contentRect.width)} ${Math.round(e.contentRect.height)}`; if (nw !== w) { w = nw; if (openPop) closePop(); fit(); } }).observe(bar); }
   document.fonts?.ready.then(fit);
   new MutationObserver(fit).observe(youWrap, { attributes: true, attributeFilter: ['hidden'] });
 
@@ -297,10 +305,21 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
     main.setAttribute('aria-busy', 'true'); document.body.classList.add('leaving');
   };
   addEventListener('pageshow', (e) => { if (e.persisted && document.body.classList.contains('leaving')) location.reload(); });
+  let navWait = null, navTries = 0;
+  function askNav() {
+    navWait?.();
+    navWait = PuddleAsk.later(async () => {
+      try { const r = await PuddleAsk.get(helper ? '/api/site-nav' : '/api/me/nav'); if (r.ok) globalThis.PuddleBar.nav(r.data); } catch {}
+      if (!offline || !navigator.onLine) navTries = 0; else askNav();
+    }, PuddleAsk.wait(navTries++));
+  }
+  const back = () => { if (offline && !helper && navigator.onLine) net(true); };
   const net = (on) => { offline = !on; paintNav(known); paintStatus(); if (on) dispatchEvent(new Event('puddle:online')); };
   addEventListener('online', () => net(true));
   addEventListener('offline', () => net(false));
-  if (q.get('offline') === '1' && helper) { offline = true; history.replaceState(null, '', location.pathname); }
+  paintPhoto(myPhoto());
+  if (helper) addEventListener('puddle-colour', () => paintPhoto(myPhoto()));
+  if (q.get('offline') === '1' && helper) { offline = true; askNav(); history.replaceState(null, '', location.pathname); }
   paintNav(known);
   if (q.get('slow') === '1' && helper) { history.replaceState(null, '', location.pathname); note.textContent = 'The website is slow to answer right now. Try again in a moment.'; note.hidden = false; setTimeout(() => { if (!offline) note.hidden = true; }, 6000); }
 
@@ -314,14 +333,15 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
 
   globalThis.PuddleBar = {
     page, here,
-    nav(d) { if (!d) return; if (d.slow) { paintNav(known); return; } if (d.offline) offline = true; else if (navigator.onLine) offline = false; known = d.offline ? (d.teams?.length ? d : known) : d; if (!d.offline) store.set('puddle-nav', JSON.stringify(d)); paintNav(known); paintStatus(); if (!d.signedOut && !d.offline) globalThis.PuddleColour?.signedIn?.(); },
-    stream(on) { st.stream = on; if (on) st.since = Date.now(); paintStatus(); },
-    fetched(how) { st.fetched = how; if (how === 'ok') st.since = Date.now(); paintStatus(); },
+    nav(d) { if (!d) return; if (d.slow) { paintNav(known); return; } if (d.share) bar.querySelector('#share-page')?.setAttribute('href', d.share); if (d.offline) { if (!offline) askNav(); offline = true; } else if (navigator.onLine) { if (offline) queueMicrotask(() => dispatchEvent(new Event('puddle:online'))); offline = false; } known = d.offline ? (d.teams?.length ? d : known) : d; if (!d.offline) store.set('puddle-nav', JSON.stringify(d)); paintNav(known); paintPhoto(myPhoto()); paintStatus(); if (!d.signedOut && !d.offline) globalThis.PuddleColour?.signedIn?.(); },
+    photo(src) { paintPhoto(src); globalThis.PuddleColour?.photo?.(src || null); },
+    stream(on) { st.stream = on; if (on) { st.since = Date.now(); back(); } paintStatus(); },
+    fetched(how) { st.fetched = how; if (how === 'ok') { st.since = Date.now(); back(); } paintStatus(); },
     check() {},
     progress(v) {
-      let el = bar.querySelector(':scope > .catchup');
+      let el = top.querySelector(':scope > .catchup');
       if (!v) { el?.remove(); return; }
-      if (!el) { el = Object.assign(document.createElement('div'), { className: 'catchup', role: 'status' }); el.innerHTML = '<i></i><span></span>'; bar.append(el); }
+      if (!el) { el = Object.assign(document.createElement('div'), { className: 'catchup', role: 'status' }); el.innerHTML = '<i></i><span></span>'; top.append(el); }
       const p = Math.max(0, Math.min(100, Math.round(v.p)));
       el.style.setProperty('--p', `${p}%`);
       el.querySelector('span').textContent = `${v.text} · ${p}%`;
@@ -329,7 +349,7 @@ ${has.sound ? `<button class="icon-btn sound-btn" id="sound-btn" type="button" d
     get offline() { return offline; },
     from: (name) => `back=${encodeURIComponent(location.pathname + location.search)}&bt=${encodeURIComponent(String(name || '').slice(0, 40))}`,
     teamName: (id) => (known?.teams || []).find((t) => t.id === id)?.name || null,
-    title(t) { title = t ? String(t) : null; trailOn = trailOn || Boolean(title); paintTrail(); },
+    title(t) { title = t ? String(t) : null; trailOn = trailOn || Boolean(title); paintTrail(); fit(); },
     menu(el, o) { closePop(); fillMenu(el, o); },
   };
   paintStatus();

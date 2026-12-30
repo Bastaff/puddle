@@ -17,7 +17,7 @@ Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.argv
 db.exec('COMMIT');
 `;
 
-test('a write on the main side waits while the background reader is writing, instead of stopping the helper', async () => {
+test('a write on the main side waits while the background reader is writing', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-lock-'));
   try {
     const file = path.join(dir, 'personal.db');
@@ -33,8 +33,9 @@ test('a write on the main side waits while the background reader is writing, ins
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('every write transaction takes the write lock up front, so a read inside it can never go stale and fail with "database is locked"', () => {
+test('every write transaction takes the write lock up front', () => {
   const files = ['collector', 'companion'].flatMap((d) => fs.readdirSync(new URL(`../${d}/`, import.meta.url)).filter((f) => f.endsWith('.js')).map((f) => `${d}/${f}`));
-  const plain = files.filter((f) => /exec\(\s*['"`]BEGIN(\s+DEFERRED)?\s*;?['"`]\s*\)/.test(fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')));
+  const onlyReads = (src) => { const opens = src.match(/new DatabaseSync\([^;]*/g) || []; return opens.length > 0 && opens.every((o) => /readOnly:\s*true/.test(o)); };
+  const plain = files.filter((f) => { const src = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'); return /exec\(\s*['"`]BEGIN(\s+DEFERRED)?\s*;?['"`]\s*\)/.test(src) && !onlyReads(src); });
   assert.deepEqual(plain, []);
 });

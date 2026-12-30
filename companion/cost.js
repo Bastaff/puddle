@@ -11,6 +11,8 @@ export function noteStop(dir, e, now = Date.now()) {
     const code = String(e?.code || e?.name || 'Error').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'Error';
     fs.mkdirSync(path.dirname(stopsFile(dir)), { recursive: true });
     fs.appendFileSync(stopsFile(dir), JSON.stringify({ t: now, code }) + '\n', { mode: 0o600 });
+    const lines = fs.readFileSync(stopsFile(dir), 'utf8').split('\n').filter(Boolean), kept = lines.filter((l) => { try { return JSON.parse(l).t >= now - KEEP * HOUR; } catch { return false; } });
+    if (kept.length < lines.length) fs.writeFileSync(stopsFile(dir), kept.join('\n') + '\n');
   } catch {}
 }
 function stopsSince(dir, from) {
@@ -20,14 +22,14 @@ function stopsSince(dir, from) {
   return { crashes: rows.length, crashKinds: rows.length ? kinds : undefined };
 }
 
-export function makeCost({ dir, reads = () => null, errors = null, now = () => Date.now(), every = 60_000, timers = true,
-  loop = monitorEventLoopDelay({ resolution: 20 }), cpuUsage = (since) => process.cpuUsage(since) }) {
+export function makeCost({ dir, errors = null, now = () => Date.now(), every = 60_000, timers = true,
+  loop = monitorEventLoopDelay({ resolution: 20 }), cpuUsage = (since) => process.cpuUsage(since), also = () => ({ user: 0, system: 0, rss: 0 }) }) {
   const file = path.join(dir, 'logs', 'cost.ndjson');
   loop.enable();
   const hourOf = (t) => Math.floor(t / HOUR) * HOUR;
   const blank = (hour) => ({ hour, cpuS: 0, rssMb: 0, worstBlockMs: 0, blocks: 0, reads: 0, readMb: 0, readS: 0, worstReadMs: 0, historyMb: 0, statusRuns: 0 });
   const started = now(), past = [];
-  let cur = blank(hourOf(started)), cpu = cpuUsage(), lastRead = null;
+  let cur = blank(hourOf(started)), cpu = cpuUsage(), theirs = also(), lastRead = null;
 
   function keep(row) {
     try {
@@ -40,26 +42,26 @@ export function makeCost({ dir, reads = () => null, errors = null, now = () => D
   function sample() {
     const t = now();
     if (hourOf(t) !== cur.hour) { keep(cur); past.push(cur); while (past.length > 24) past.shift(); cur = blank(hourOf(t)); }
-    const c = cpuUsage(cpu); cpu = cpuUsage();
+    const c = cpuUsage(cpu), o = also(); cpu = cpuUsage();
     const usedMs = (c.user + c.system) / 1e3;
-    cur.cpuS += usedMs / 1e3;
-    cur.rssMb = Math.max(cur.rssMb, Math.round(process.memoryUsage.rss() / 1e6));
+    cur.cpuS += (usedMs + (o.user + o.system - theirs.user - theirs.system) / 1e3) / 1e3; theirs = o;
+    cur.rssMb = Math.max(cur.rssMb, Math.round((process.memoryUsage.rss() + o.rss) / 1e6));
     const worst = Math.min(loop.max / 1e6, usedMs); loop.reset();
     cur.worstBlockMs = Math.max(cur.worstBlockMs, Math.round(worst));
     if (worst >= STALL_MS) { cur.blocks++; errors?.note('slow'); }
-    const r = reads();
-    if (r?.lastRun && r.lastRun !== lastRead) {
-      lastRead = r.lastRun; cur.reads++;
-      cur.readMb += (r.bytesRead || 0) / 1e6; cur.readS += (r.lastDurationMs || 0) / 1000;
-      cur.worstReadMs = Math.max(cur.worstReadMs, r.lastDurationMs || 0);
-      cur.historyMb = (r.historyBytes || 0) / 1e6;
-    }
+  }
+  function read(r) {
+    if (!r?.lastRun || r.lastRun === lastRead) return;
+    lastRead = r.lastRun; cur.reads++;
+    cur.readMb += (r.bytesRead || 0) / 1e6; cur.readS += (r.lastDurationMs || 0) / 1000;
+    cur.worstReadMs = Math.max(cur.worstReadMs, r.lastDurationMs || 0);
+    cur.historyMb = (r.historyBytes || 0) / 1e6;
   }
   const timer = timers ? setInterval(sample, every) : null;
   timer?.unref?.();
 
   return {
-    sample,
+    sample, read,
     statusLine() { cur.statusRuns++; },
     summary() {
       const t = now(), rows = [...past, cur].filter((h) => h.hour > t - DAY - HOUR);

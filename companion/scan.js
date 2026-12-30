@@ -4,10 +4,11 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { canonicalRepo, repoParts } from '../collector/repo.js';
 import { ADAPTERS } from './agents/index.js';
+import { openPlaces, savePlaces } from './places.js';
 import { client } from '../collector/agents.js';
 
 const DAY = 86_400_000;
-const GAP = 5 * 60_000;
+const SCAN_VERSION = 1;
 
 const exists = (f) => { try { fs.accessSync(f); return true; } catch { return false; } };
 const lsDir = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch { return []; } };
@@ -15,28 +16,22 @@ const lsDir = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }); 
 export { classifyClaude, desktopAppDir, claudePlans, claudeHistoryFile } from './agents/claude-code.js';
 export { classifyCodex, codexPlan } from './agents/codex.js';
 
-const localDay = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-
-function activeTime(times) {
-  times.sort((a, b) => a - b);
-  const byDay = {};
-  const add = (t, ms) => { const k = localDay(t); byDay[k] = (byDay[k] || 0) + ms; };
-  for (let i = 0; i < times.length; i++) {
-    add(times[i], 15_000);
-    const d = i ? times[i] - times[i - 1] : 0;
-    if (d > 0 && d < GAP) add(times[i], d);
-  }
-  const ms = Object.values(byDay).reduce((a, b) => a + b, 0);
-  return { ms, byDay: Object.fromEntries(Object.entries(byDay).map(([k, v]) => [k, Math.round(v / 6000) / 10])) };
-}
-
 const gitCache = new Map();
+function gitStamp(cwd) {
+  for (let d = cwd; ; d = path.dirname(d)) {
+    try { return `${d}|${fs.statSync(path.join(d, '.git', 'config')).mtimeMs}`; } catch {}
+    if (d === path.dirname(d)) return '';
+  }
+}
 function gitRemote(cwd) {
-  if (gitCache.has(cwd)) return gitCache.get(cwd);
-  let url = null;
-  if (exists(cwd)) { try { url = execFileSync('git', ['-C', cwd, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null; } catch {} }
-  gitCache.set(cwd, url);
-  return url;
+  const had = gitCache.get(cwd);
+  if (!exists(cwd)) return had || { url: null, none: false };
+  const stamp = gitStamp(cwd);
+  if (had?.stamp === stamp) return had;
+  const got = { stamp, url: null, none: false };
+  try { got.url = execFileSync('git', ['-C', cwd, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: 2000, env: { ...process.env, LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'] }).trim() || null; } catch (e) { got.none = /not a git repository|no such remote/i.test(String(e.stderr || '')); }
+  gitCache.set(cwd, got);
+  return got;
 }
 
 export function parseRemote(url) {
@@ -56,25 +51,27 @@ function placeOf(s, home) {
   if (s.cwd === home) return { key: 'home', type: 'home', label: 'Home folder, no project' };
   const own = ADAPTERS.find((a) => a.id === s.tool)?.place?.(s.cwd);
   if (own) return own;
-  const r = parseRemote(s.repo || gitRemote(s.cwd));
+  const git = s.repo ? { url: s.repo, none: false } : gitRemote(s.cwd), r = parseRemote(git.url);
   if (r) return { key: `${r.host}/${r.owner}`, type: 'owner', label: `${r.host}/${r.owner}`, repo: r.name, repoKey: `${r.host}/${r.owner}/${r.name}` };
-  return { key: 'dir:' + s.cwd, type: 'folder', label: tilde(s.cwd), repo: null };
+  return { key: 'dir:' + s.cwd, type: 'folder', label: tilde(s.cwd), repo: null, noRepo: git.none };
 }
 
 const surfaceName = (raw) => { const c = client(raw); return !c ? 'terminal' : c.kind === 'editor' && !c.unknown ? c.label.replace(/ \(.*\)$/, '') : c.kind; };
 
 const LOOSE = new Set(['scratch', 'home', 'chats']);
 
-export function scan({ home = os.homedir(), env = process.env, days = 90, now = Date.now(), titles = null } = {}) {
+export function scan({ home = os.homedir(), env = process.env, days = 90, now = Date.now(), titles = null, placesFile = null } = {}) {
+  openPlaces(placesFile, SCAN_VERSION);
   const since = now - days * DAY;
   const found = ADAPTERS.map((a) => { const d = a.detect(home, env); return { a, ...d, ctx: a.context(home, env, d.homes) }; });
   const sessions = found.flatMap((f) => f.homes.flatMap((h) => f.a.sessions(h, since, f.ctx, { titles })));
+  savePlaces(SCAN_VERSION);
 
   const accounts = new Map();
   const addAccount = (tool, a, dir) => {
     if (!a) return null;
     const key = `${tool}:${a.id}`;
-    if (!accounts.has(key)) accounts.set(key, { key, tool, ...a, dirs: [], surfaces: {}, sessions: 0, prompts: 0, minutes: 0, lastUsed: 0 });
+    if (!accounts.has(key)) accounts.set(key, { key, tool, ...a, dirs: [], surfaces: {}, sessions: 0, minutes: 0, lastUsed: 0 });
     if (dir && !accounts.get(key).dirs.includes(dir)) accounts.get(key).dirs.push(dir);
     return accounts.get(key);
   };
@@ -87,17 +84,17 @@ export function scan({ home = os.homedir(), env = process.env, days = 90, now = 
   const daily = new Map();
   const list = [];
   for (const s of sessions) {
-    const act = activeTime(s.times), mins = act.ms / 60_000, last = s.times.at(-1), first = s.times[0];
+    const act = s.active, mins = act.ms / 60_000, { first, last } = act;
     const acc = addAccount(s.tool, s.account) || addAccount(s.tool, { kind: 'unknown', id: 'none', plan: 'Not signed in', org: null });
     if (s.surface) acc.surfaces[surfaceName(s.surface)] = (acc.surfaces[surfaceName(s.surface)] || 0) + 1;
-    acc.sessions++; acc.prompts += s.prompts; acc.minutes += mins; acc.lastUsed = Math.max(acc.lastUsed, last);
+    acc.sessions++; acc.minutes += mins; acc.lastUsed = Math.max(acc.lastUsed, last);
     const pl = placeOf(s, home);
-    if (!places.has(pl.key)) places.set(pl.key, { key: pl.key, type: pl.type, label: pl.label, repos: new Set(), tools: new Set(), accounts: {}, sessions: 0, prompts: 0, minutes: 0, lastUsed: 0 });
+    if (!places.has(pl.key)) places.set(pl.key, { key: pl.key, type: pl.type, label: pl.label, repos: new Set(), tools: new Set(), accounts: {}, sessions: 0, minutes: 0, lastUsed: 0 });
     const p = places.get(pl.key);
     if (pl.repo) p.repos.add(pl.repo);
     p.tools.add(s.tool); p.accounts[acc.key] = (p.accounts[acc.key] || 0) + mins;
-    p.sessions++; p.prompts += s.prompts; p.minutes += mins; p.lastUsed = Math.max(p.lastUsed, last);
-    list.push({ id: s.id || null, title: s.title || null, titleSource: s.title ? s.titleSource || null : null, repo: pl.repoKey || null, folder: pl.type === 'folder' ? path.basename(s.cwd) : null, branch: s.branch || null, tool: s.tool, account: acc.key, place: pl.key, minutes: Math.round(mins * 10) / 10, prompts: s.prompts, start: first, end: last, surface: s.surface, byDay: act.byDay });
+    p.sessions++; p.minutes += mins; p.lastUsed = Math.max(p.lastUsed, last);
+    list.push({ id: s.id || null, title: s.title || null, titleSource: s.title ? s.titleSource || null : null, repo: pl.repoKey || null, noRepo: Boolean(pl.noRepo), folder: pl.type === 'folder' ? path.basename(s.cwd) : null, branch: s.branch || null, tool: s.tool, account: acc.key, place: pl.key, minutes: Math.round(mins * 10) / 10, start: first, end: last, surface: s.surface, byDay: act.byDay });
     for (const [d, m] of Object.entries(act.byDay)) daily.set(d, (daily.get(d) || 0) + m);
   }
 
@@ -119,8 +116,9 @@ export function scan({ home = os.homedir(), env = process.env, days = 90, now = 
     places: placeList,
     sessions: list.sort((a, b) => a.start - b.start),
     daily: [...daily.entries()].sort().map(([day, minutes]) => ({ day, minutes: Math.round(minutes) })),
-    totals: { sessions: sessions.length, prompts: sessions.reduce((a, s) => a + s.prompts, 0), minutes: Math.round(placeList.reduce((a, p) => a + p.minutes, 0)), activeDays: daily.size },
+    totals: { sessions: sessions.length, minutes: Math.round(placeList.reduce((a, p) => a + p.minutes, 0)), activeDays: daily.size },
     blindSpots: blindSpots(home, env),
+    more: found.some((f) => f.ctx.more === true),
   };
 }
 

@@ -5,7 +5,10 @@ globalThis.PuddleSound = (() => {
   const last = {};
   let lastAny = 0;
   const PERSON = [[0, 'sine'], [5, 'triangle'], [-5, 'sine'], [7, 'triangle'], [3, 'sine'], [-3, 'triangle'], [10, 'sine'], [-7, 'triangle'], [12, 'sine'], [2, 'triangle']];
-  let cur = { r: 1, type: null };
+  const ROUTINE = new Set(['request', 'tool']), BUSY = { within: 10_000, full: 3, step: 0.6, floor: 0.12 };
+  const loudness = (before) => Math.max(BUSY.floor, BUSY.step ** Math.max(0, before + 1 - BUSY.full));
+  const played = new Map();
+  let cur = { r: 1, type: null, loud: 1 };
 
   function ensure() {
     if (!ctx) {
@@ -29,6 +32,7 @@ globalThis.PuddleSound = (() => {
   }
   function note(freq, at, len, { gain = 0.03, type = 'sine', to = null } = {}) {
     freq *= cur.r; if (to) to *= cur.r;
+    gain *= cur.loud;
     if (cur.type && type === 'sine') { type = cur.type; gain *= cur.type === 'triangle' ? 0.8 : 1; }
     const t = ctx.currentTime + at;
     const o = ctx.createOscillator(), g = ctx.createGain();
@@ -55,21 +59,27 @@ globalThis.PuddleSound = (() => {
     if ((!on && !always) || !voices[name] || (document.visibilityState === 'hidden' && name === 'request')) return;
     const now = performance.now(), key = name + '|' + who;
     if (now - (last[key] || 0) < 600 || now - lastAny < 140) return;
-    if (!ctx || ctx.state !== 'running') { last[key] = lastAny = now; wake().then((ok) => { if (ok) voice(name, who); }); return; }
+    if (!ctx || ctx.state !== 'running') { last[key] = lastAny = now; wake().then((ok) => { if (ok) voice(name, who, always); }); return; }
     last[key] = lastAny = now;
-    voice(name, who);
+    voice(name, who, always);
   }
-  function voice(name, who) {
+  function voice(name, who, always) {
     const v = who == null || who < 0 ? null : PERSON[who % PERSON.length];
-    cur = v ? { r: Math.pow(2, v[0] / 12), type: v[1] } : { r: 1, type: null };
+    let loud = 1;
+    if (v && !always && ROUTINE.has(name)) {
+      const now = performance.now(), recent = (played.get(who) || []).filter((t) => now - t < BUSY.within);
+      loud = loudness(recent.length);
+      played.set(who, [...recent, now]);
+    }
+    cur = v ? { r: Math.pow(2, v[0] / 12), type: v[1], loud } : { r: 1, type: null, loud };
     try { voices[name](); } catch {}
-    cur = { r: 1, type: null };
+    cur = { r: 1, type: null, loud: 1 };
   }
   const unlock = () => { if (on && (!ctx || ctx.state !== 'running')) wake(); };
   for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, unlock, { capture: true, passive: true });
   if (on) setTimeout(wake, 0);
   return {
-    play,
+    play, loudness,
     unlock: () => wake(),
     get blocked() { return blocked; },
     get on() { return on; },

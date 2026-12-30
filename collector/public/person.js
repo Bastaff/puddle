@@ -19,43 +19,54 @@ export const CAT = {
 };
 const RANGES = { '1d': ['Today', 1], '7d': ['Last 7 days', 7], '30d': ['Last 30 days', 30], '90d': ['Last 90 days', 90] };
 
-export function mountPerson(el, { api, cards = null, card = null, stream = null, you = false, back = null, links = {}, public: open = false, work = null }) {
-  let range = '7d', data = null, win = null;
-  if (!new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).has('embed')) try { range = sessionStorage.getItem('pv-range') || '7d'; } catch {}
-  if (!RANGES[range]) range = '7d';
+export function mountPerson(el, { api, cards = null, card = null, stream = null, you = false, back = null, links = {}, public: open = false, work = null, releases = null, page = 'person', saved, save = null, projects = null }) {
+  let range = '7d', data = null, win = null, on = null;
+  if (!new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).has('embed')) range = PuddleWhen.kept();
   const headRange = document.querySelector('header.bar #range'), headLearn = document.querySelector('header.bar #learn-btn');
   if (headLearn) headLearn.onclick = () => { learn.on = !learn.on; hideTip(); draw(); };
   const paintBar = () => {
     if (headRange) {
       for (const b of headRange.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.r === range));
-      for (const b of headRange.querySelectorAll('button')) b.onclick = () => { if (b.dataset.r === range) return; range = b.dataset.r; try { sessionStorage.setItem('pv-range', range); } catch {} el.classList.add('switching'); paintBar(); load(); };
+      for (const b of headRange.querySelectorAll('button')) b.onclick = () => { if (b.dataset.r === range) return; range = b.dataset.r; try { sessionStorage.setItem('pv-range', range); } catch {} paintBar(); turn(); };
     }
     headLearn?.setAttribute('aria-pressed', String(learn.on));
   };
   paintBar();
   let held = false;
-  const layout = Layout.mount('person', el, { load: Layout.account.load, save: Layout.account.save,
-    onShow: (id) => { draw(); if (id === 'code' && cards && lastParams && data?.codeLines === undefined) fetchCard('lines', lastParams); },
-    onDone: () => { if (held) { held = false; draw(); } }, onResize: () => requestAnimationFrame(() => draw(true)) });
-  const days = () => RANGES[range][1];
-  addEventListener('puddle-day', () => { if (range === '1d') { el.classList.add('switching'); load(); } });
+  const own = saved !== undefined, shared = page === 'share' && projects && !(globalThis.PUDDLE_OFF || []).includes('projects') ? projects : null;
+  const R = globalThis.PuddleReleases, recalled = shared ? R?.recall(shared, () => { R.again(...['projects', 'ripples', 'releases'].map((id) => parts.get(id)?.node)); sort(); draw(); }) : null;
+  if (releases && you && !shared) R?.recall(releases, () => { R.again(parts.get('releases')?.node); draw(); });
+  let extras = releases ? ['releases'] : shared ? recalled || ['ripples', 'releases'] : [];
+  const layout = Layout.mount(page, el, { load: own ? null : Layout.account.load, save: own ? save : Layout.account.save, saved,
+    onShow: (id) => { draw(); if (id === 'code' && cards && last && data?.codeLines === undefined) fetchCard('lines', last); },
+    onChange: () => hero(), onDone: () => { if (held) { held = false; draw(); } }, onResize: () => requestAnimationFrame(() => draw(true)), extra: extras });
+  const sort = () => R?.kinds(shared).then((have) => { if (have.join() === extras.join()) return; extras = have; layout.extra(have); draw(); });
+  if (shared && !recalled) sort();
+  const days = () => RANGES[on?.range || range][1];
+  el.addEventListener('layout-close', () => draw(), true);
+  addEventListener('puddle-day', () => { if (range === '1d') turn(); });
   const first = (p) => String(p.name || (p.email || '').split('@')[0] || 'Someone').split(' ')[0];
   const rate = you && document.body.classList.contains('personal');
-  const per = () => (range === '1d' ? PuddleWhen.dayLabel() : RANGES[range][0]);
-  const ctxOf = (p, r) => ({ data, p, r, win, days: days(), period: per(), links, rate, reload: () => { lastLoad = 0; load(); } });
-  const teamCtx = (p) => { const team = soloTeam(data); return { team, period: per(), win, days: days(), cat: { CATS: Object.keys(CAT), CAT }, colorOf: () => Colour.cssOf(p), nameOf: () => (you ? 'You' : first(p)), lines: team.codeLines }; };
+  const labelOf = (r) => (r === '1d' ? PuddleWhen.dayLabel() : RANGES[r][0]);
+  const per = () => on?.label || labelOf(range);
+  const ctxOf = (p, r) => ({ data, p, r, win, days: days(), period: per(), links, rate, layout, redraw: () => draw(), reload: () => { lastLoad = 0; load(); } });
+  const teamCtx = (p) => { const team = soloTeam(data); return { team, period: per(), win, days: days(), cat: { CATS: Object.keys(CAT), CAT }, colorOf: () => Colour.cssOf(p), nameOf: () => (you ? 'You' : first(p)), lines: team.codeLines, layout, redraw: () => draw() }; };
   const TEAM = ['when', 'what', 'prompts', 'tokens', 'code', 'models', 'plugins'];
   const kindOf = (id) => (SOLO[id] ? 'solo' : TEAM.includes(id) ? 'team' : CARDS[id] ? 'me' : null);
   const defOf = (id) => ({ solo: SOLO, team: globalThis.TeamCards || {}, me: CARDS }[kindOf(id)]?.[id]);
   const ctxFor = (id, p, r) => (kindOf(id) === 'team' ? teamCtx(p) : ctxOf(p, r));
+  const shownIds = () => Layout.cards(page, extras).map((c) => c.id).filter((id) => layout.visible(id) && (defOf(id) || extras.includes(id) || (projects && id === 'projects')));
   const cardsHTML = (p, r) => {
-    const sig = JSON.stringify([PuddleWhen.key(range), win?.from, data.codeLines ? data.codeLines.length : -1, r?.heat ? Math.floor(r.now / 36e5) : 0, Math.floor(Date.now() / 6e4)]);
-    return Layout.PAGES.person.map((c) => c.id).filter((id) => layout.visible(id) && defOf(id)).map((id) => {
+    const sig = JSON.stringify([on?.id, win?.from, data.codeLines ? data.codeLines.length : -1, r?.heat ? Math.floor(r.now / 36e5) : 0, Math.floor(Date.now() / 6e4)]);
+    return shownIds().map((id) => {
+      if (later.has(id)) return { key: id, html: `<section data-card="${id}" class="card" data-later></section>`, sig: 'later' };
+      if (id === 'ripples') return { key: id, html: `<section data-card="ripples" class="card cr" aria-label="Ripples"${open ? '' : ' data-learn="cr:ripples"'}></section>`, sig: 'ripples' };
+      if (id === 'releases') return { key: id, html: `<section data-card="releases" class="card cr" aria-label="Releases"${open ? '' : ' data-learn="cr:releases"'}></section>`, sig: 'releases' };
+      if (id === 'projects') return { key: id, html: '<section data-card="projects" class="card rl-scs" aria-label="Projects"></section>', sig: 'projects' };
       if (id === 'what' && work) return { key: id, html: '<section data-card="what" class="card cr" aria-label="Work"></section>', sig: 'work' };
       let html;
-      try { html = defOf(id).html({ ...ctxFor(id, p, r), size: layout.size(id) || 'm' }); } catch (e) { html = K.none(id, Layout.PAGES.person.find((c) => c.id === id)?.title || '', '', '—', '', layout.size(id) || 'm'); }
+      try { html = defOf(id).html({ ...ctxFor(id, p, r), size: layout.size(id) || 'm' }); } catch (e) { html = K.none(id, Layout.PAGES[page].find((c) => c.id === id)?.title || '', '', '—', '', layout.size(id) || 'm'); }
       html = html.replace(/^\s*<(\w+)/, `<$1 data-card="${id}"`);
-      if (!you && id === 'week') html = html.replace('<h2>Your week</h2>', `<h2>${esc(first(p))}’s week</h2>`);
       return { key: id, html, sig: html + (defOf(id).draw ? sig : '') };
     });
   };
@@ -74,7 +85,7 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
       if (col && col !== 'auto') node.style.gridColumn = col;
       if (had?.node.parentNode === el && had.node.style.gridRow) node.style.gridRow = had.node.style.gridRow;
       if (cards && waiting[key]?.()) globalThis.PuddleShape ? PuddleShape.hold(node, key) : (node.dataset.wait = '1');
-      else if (key !== 'head' && !seen.has(key)) { seen.add(key); node.classList.add('card-in'); setTimeout(() => node.classList.remove('card-in'), 600); }
+      else if (key !== 'head' && sig !== 'later' && !seen.has(key)) { seen.add(key); node.classList.add('card-in'); setTimeout(() => node.classList.remove('card-in'), 600); }
       if (had?.node.parentNode === el) { const focused = had.node === document.activeElement; had.node.replaceWith(node); if (focused) queueMicrotask(() => node.focus({ preventScroll: true })); }
       else { const next = list.slice(list.findIndex((x) => x.key === key) + 1).map((x) => parts.get(x.key)?.node).find((n) => n?.parentNode === el); el.insertBefore(node, next || null); }
       parts.set(key, { node, sig }); fresh.add(key);
@@ -82,8 +93,21 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
     for (const [k, v] of parts) if (!keep.has(k)) { v.node.remove(); parts.delete(k); }
     return fresh;
   }
+  const hero = () => {
+    if (!open || !data || on?.id !== PuddleWhen.id(range)) return;
+    try { globalThis.PuddleShareHero?.draw({ data, team: teamCtx(data.person || {}).team, win, days: days(), visible: layout.visible, hover, K }); } catch {}
+  };
+  const started = performance.getEntriesByType('navigation')[0]?.type;
+  const below = () => (location.hash || scrollY || started === 'reload' || started === 'back_forward' ? [] : layout.past(shownIds(), innerHeight));
+  let later = new Set(), opened = false;
+  const begin = () => {
+    opened = true; later = new Set(below());
+    if (later.size) PuddleAsk.rest(() => { later = new Set(); draw(); });
+  };
   const draw = (sized = false) => {
     if (!data || document.body.classList.contains('leaving')) return;
+    if (!opened) begin();
+    hero();
     if (layout.arranging() && sized !== true) { held = true; return; }
     const { person: p = {}, rhythm: r } = data;
     const name = you ? 'Me' : (p.name || (p.email || '').split('@')[0] || 'Someone');
@@ -92,20 +116,26 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
     if (!you) globalThis.PuddleBar?.title(name);
     if (!parts.size) el.innerHTML = '';
     const fresh = patch(cardsHTML(p, r));
+    if (parts.get(layout.opened())?.node.dataset.none) layout.open(null);
     layout.apply();
     const opt = { hover, rows };
+    const nodeOf = (id) => (later.has(id) ? null : parts.get(id)?.node);
     for (const id of fresh) {
+      if (later.has(id)) continue;
       const d = defOf(id), node = parts.get(id)?.node;
       if (!d?.draw || !node || node.dataset.none || node.dataset.wait || (id === 'what' && work)) continue;
       try { d.draw(node, ctxFor(id, p, r), opt); } catch {}
     }
-    if (work) workCard(parts.get('what')?.node, p);
+    if (work) workCard(nodeOf('what'), p);
+    if (releases) globalThis.PuddleReleases?.card(nodeOf('releases'), releases, { layout, whole: true, own: you && !open, page: work && !open ? (to) => work.releases({ to, ...(you ? {} : { person: data?.person?.user_key, from: document.body.dataset.who }) }) : null });
+    if (shared) { globalThis.PuddleReleases?.card(nodeOf('releases'), shared, { layout, whole: true }); globalThis.PuddleReleases?.moves(nodeOf('ripples'), shared, { layout, days: days(), period: per() }); }
+    if (projects) globalThis.PuddleReleases?.tiles(nodeOf('projects'), projects);
     el.removeAttribute('aria-busy');
-    if (onScreen === range) el.classList.remove('switching');
+    el.classList.toggle('switching', on?.id !== PuddleWhen.id(range));
     document.body.classList.toggle('learn', learn.on);
     paintBar();
   };
-  let tree = null;
+  let tree = null, asking = null;
   const liveGap = () => (document.documentElement.classList.contains('embed') ? 10_000 : 60_000);
   function workCard(node, p) {
     const key = p?.user_key;
@@ -114,100 +144,107 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
     if (!tree) {
       const nm = you ? 'You' : first(p);
       const provider = work.provider({ only: key });
-      tree = { el: node, key, data, provider, t: globalThis.PuddleWorkTree.card(node, { provider, gap: liveGap(), range, open: [key], colorOf: () => Colour.cssOf(data?.person || p), nameOf: () => nm,
-        ...(open ? {} : { onPerson: (k, pick) => { location.href = work.href({ person: k, range, project: pick?.project, session: pick?.session, from: document.body.dataset.who || nm }); } }) }) };
+      tree = { el: node, key, data, provider, by: asking, t: globalThis.PuddleWorkTree.card(node, { provider, gap: liveGap(), range, open: [key], colorOf: () => Colour.cssOf(data?.person || p), nameOf: () => nm,
+        ...(open ? {} : { href: (r) => work.href({ person: key, range: r, from: document.body.dataset.who || nm }), onPerson: (k, pick) => { location.href = work.href({ person: k, range, project: pick?.project, session: pick?.session, from: document.body.dataset.who || nm }); } }) }) };
       const fade = () => { const t = node.querySelector(':scope > .tree'); if (t) t.classList.toggle('more', t.scrollTop + t.clientHeight < t.scrollHeight - 2); };
       node.addEventListener('scroll', fade, { passive: true, capture: true });
       let raf = 0; new MutationObserver(() => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; fade(); }); }).observe(node, { childList: true, subtree: true });
       return;
     }
     tree.t.setRange(range);
-    if (tree.data !== data) { tree.data = data; tree.t.update(); }
+    if (!tree.data) tree.data = data;
+    else if (tree.data !== data) { const same = tree.by === asking; Object.assign(tree, { data, by: asking }); if (!same) tree.t.update(); }
   }
-  let onScreen = null, busy = false, more = false, shown = null, staleTries = 0, staleTimer = null;
+  let flight = null, last = null, shown = null, staleTries = 0, staleTimer = null, failed = 0, retryTimer = null, partsOf = { id: null, got: new Map() };
   const mounted = Date.now(), local = you && document.body.classList.contains('personal');
   const kept = () => { try { return local ? localStorage : sessionStorage; } catch { return null; } };
-  async function load() {
-    if (busy) { more = true; return; }
-    busy = true;
-    try { await loadOnce(); } finally { busy = false; if (more) { more = false; load(); } }
+  const turn = () => { el.classList.add('switching'); if (tree) { tree.data = null; tree.t.setRange(range); } load(); };
+  function load() {
+    const id = PuddleWhen.id(range);
+    if (flight?.id === id) { flight.more = true; return flight.done; }
+    flight?.ctl.abort();
+    const f = flight = { id, ctl: new AbortController(), more: false };
+    f.done = loadOnce(f).finally(() => { if (flight !== f) return; flight = null; if (f.more) load(); });
+    return f.done;
   }
-  async function loadOnce() {
-    const asked = range;
-    const { from, to } = PuddleWhen.span(range);
-    win = { from, to };
+  async function loadOnce(f) {
+    asking = f;
+    const asked = range, { from, to } = PuddleWhen.span(range), view = { id: f.id, range, win: { from, to }, label: labelOf(range) };
+    const show = (d) => { data = { ...d, ...cardData }; on = view; win = view.win; if (you && !demo && !open) globalThis.PuddleWorkSite?.me?.(data.person?.user_key); draw(); };
     const params = { from, to, tz: -new Date().getTimezoneOffset() };
     const key = `puddle-person:${location.pathname}${location.search}|${PuddleWhen.key(range)}|${layout.visible('convos') ? '' : 'skip'}`;
-    if (shown !== key) {
-      shown = key;
-      let hit = false;
-      try { const v = JSON.parse(kept()?.getItem(key) || 'null'); if (v && Date.now() - v.at < (local ? 7 * 864e5 : 30 * 60_000)) { hit = true; Object.assign(cardData, v.cards || {}); data = { ...v.data, ...cardData }; onScreen = asked; draw(); globalThis.PuddlePerf?.drawn(you ? 'me' : 'person'); if (local) globalThis.PuddleBar?.sync({ at: v.at }); } } catch {}
+    const first = card && globalThis.PuddleCards ? null : api(params) + (cards ? '&parts=core' : '') + (layout.visible('convos') ? '' : '&skip=recent');
+    retryTimer?.();
+    if (last?.id !== f.id || shown !== key) {
+      shown = key; failed = 0;
+      for (const k of [...Object.keys(cardData), ...Object.keys(tries)]) { delete cardData[k]; delete tries[k]; }
+      if (!first || cards || !PuddleAsk.ready(first)) try { const v = JSON.parse(kept()?.getItem(key) || 'null'); if (v && Date.now() - v.at < (local ? 7 * 864e5 : 30 * 60_000) && (asked !== '1d' || v.from === from)) { Object.assign(cardData, v.cards || {}); show(v.data); globalThis.PuddlePerf?.drawn(you ? 'me' : 'person'); if (local) globalThis.PuddleBar?.sync({ at: v.at }); } } catch {}
+      if (data && on?.id !== f.id) el.classList.add('switching');
     }
-    lastParams = params;
-    if (cards && !(card && globalThis.PuddleCards)) layout.ready.then(() => { if (layout.visible('code')) fetchCard('lines', params); });
+    last = { id: f.id, params };
+    const mine = last;
+    if (cards && !(card && globalThis.PuddleCards)) layout.ready.then(() => { if (layout.visible('code')) fetchCard('lines', mine); });
     const bar = globalThis.PuddleBar;
     let res;
-    const retry = (why) => {
-      if (data) return;
-      if (local && Date.now() - mounted < 30_000) { clearTimeout(retryTimer); retryTimer = setTimeout(load, 2000); return; }
-      parts.clear();
-      el.innerHTML = `<section class="card pv-empty"><h2>${you ? 'Waiting for Puddle on this Mac' : 'This page can\'t be reached right now'}</h2><p class="muted">${esc(why)} Trying again by itself.</p></section>`;
-      clearTimeout(retryTimer); retryTimer = setTimeout(load, 5000);
-    };
-    if (card && globalThis.PuddleCards) {
-      const names = PuddleCards.PERSON, got = await Promise.allSettled(names.map((n) => askCard(n, params)));
-      if (got.some((g) => g.reason?.gone)) return;
-      const failed = names.filter((n, i) => got[i].status === 'rejected'), why = got.find((g) => g.status === 'rejected')?.reason;
-      if (failed.length === names.length || failed.includes('people')) {
-        if (why?.status) res = { ok: false, status: why.status, headers: new Headers(), json: async () => null };
-        else { bar?.fetched('fail'); retry(you ? 'It isn\'t answering yet.' : 'No connection.'); return; }
-      } else {
-        const m = PuddleCards.person(PuddleCards.merge(got.filter((g) => g.status === 'fulfilled').map((g) => g.value), { single: true }));
-        res = { ok: Boolean(m.person?.user_key), status: m.person?.user_key ? 200 : 404, headers: new Headers(), json: async () => m };
-        if (failed.length) askAgain(failed, params, 1);
+    const retry = (why, status) => {
+      if (status !== 503) bar?.fetched('fail');
+      const early = local && Date.now() - mounted < 30_000, rest = PuddleAsk.wait(failed++);
+      if (!data && !early) {
+        parts.clear();
+        el.innerHTML = `<section class="card pv-empty"><h2>${you ? 'Waiting for Puddle on this Mac' : 'This page can\'t be reached right now'}</h2><p class="muted">${esc(why)} Trying again by itself.</p></section>`;
       }
-    } else try { res = await fetch(api(params) + (cards ? '&parts=core' : '') + (layout.visible('convos') ? '' : '&skip=recent')); } catch { bar?.fetched('fail'); retry(you ? 'It isn\'t answering yet.' : 'No connection.'); return; }
-    if (res.status === 401 && gone()) return;
-    if (!res.ok && res.status !== 404 && data) { if (res.status !== 503) bar?.fetched('fail'); return; }
+      retryTimer?.(); retryTimer = PuddleAsk.later(load, data ? rest : Math.min(rest, early ? 2000 : 5000));
+    };
+    const silent = you ? 'It isn\'t answering yet.' : 'No connection.';
+    if (card && globalThis.PuddleCards) {
+      const names = PuddleCards.PERSON, got = await Promise.allSettled(names.map((n) => askCard(n, params, { signal: f.ctl.signal, tries: failed })));
+      if (flight !== f || got.some((g) => g.reason?.gone)) return;
+      const lost = names.filter((n, i) => got[i].status === 'rejected'), why = got.find((g) => g.status === 'rejected')?.reason;
+      if (lost.length === names.length || lost.includes('people')) {
+        if (!why?.status) { retry(silent); return; }
+        res = { ok: false, status: why.status, headers: new Headers() };
+      } else {
+        if (partsOf.id !== f.id) partsOf = { id: f.id, got: new Map() };
+        names.forEach((n, i) => { if (got[i].status === 'fulfilled') partsOf.got.set(n, got[i].value); });
+        const m = PuddleCards.person(PuddleCards.merge(names.filter((n) => partsOf.got.has(n)).map((n) => partsOf.got.get(n)), { single: true }));
+        res = { ok: Boolean(m.person?.user_key), status: m.person?.user_key ? 200 : 404, headers: new Headers(), data: m };
+        if (lost.length) askAgain(lost, mine, 1);
+      }
+    } else try { res = await PuddleAsk.get(first, { signal: f.ctl.signal, tries: failed }); } catch { if (flight === f) retry(silent); return; }
+    if (flight !== f || (res.status === 401 && gone())) return;
+    if (!res.ok && res.status !== 404) { retry('It answered with an error.', res.status); return; }
+    failed = 0;
     bar?.fetched('ok');
     const stale = Number(res.headers.get('x-puddle-stale')) || 0;
     if (stale && staleTries < 4) { staleTries++; lastLoad = 0; clearTimeout(staleTimer); staleTimer = setTimeout(() => load(), 2500 * staleTries); } else if (!stale) staleTries = 0;
     if (!res.ok) {
       const empty = you ? '<h2>Nothing here yet</h2><p class="muted">This page fills in by itself once you work with Claude Code or Codex on this Mac.</p>'
         : '<p class="muted">Nothing to show for this person here: no shared work yet.</p>';
-      if (res.status !== 404) { retry('It answered with an error.'); return; }
-      parts.clear();
-      lastLoad = 0;
+      tree?.t.destroy(); tree = null;
+      parts.clear(); data = null; on = null; lastLoad = 0;
+      el.classList.remove('switching');
       el.innerHTML = `<section class="card pv-empty">${empty}</section>`; return;
     }
-    const fresh = await res.json();
-    try { kept()?.setItem(key, JSON.stringify({ at: Date.now(), data: fresh, cards: cardData })); } catch {  }
-    data = { ...fresh, ...cardData };
-    onScreen = asked;
-    if (!you && !open && data.person?.user_key) {
-      const m = await fetch(api(params).replace(/\/api\/person\b/, '/api/macs')).then((x) => (x.ok ? x.json() : null)).catch(() => null);
-      if (m && data.person) data.person.mac = m[data.person.user_key] || data.person.mac;
-    }
-    draw();
+    try { kept()?.setItem(key, JSON.stringify({ at: Date.now(), from, data: res.data, cards: cardData })); } catch {  }
+    show(res.data);
     globalThis.PuddlePerf?.drawn(you ? 'me' : 'person'); globalThis.PuddleHeal?.drawn();
+    const now = data, who = data.person?.user_key;
+    if (!you && !open && who) PuddleAsk.get(api(params).replace(/\/api\/person\b/, '/api/macs')).then((x) => { if (x.ok && data === now && x.data?.[who]) { data.person.mac = x.data[who]; draw(); } }, () => {});
   }
   const cardData = {};
-  let lastParams = null, retryTimer = null, leaving = false;
   const demo = new URLSearchParams(globalThis.PUDDLE_Q ?? location.search).has('demo');
   const gone = () => {
-    if (leaving || local || demo || open || document.body.classList.contains('personal')) return false;
-    leaving = true;
-    let app = null; try { app = sessionStorage.getItem('puddle-me'); } catch {}
-    if (app && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(app)) location.replace(`${app.replace(/\/$/, '')}/go?to=team`);
-    else location.replace(`/login?next=${encodeURIComponent(location.pathname + location.search)}`);
+    if (local || demo || open || document.body.classList.contains('personal')) return false;
+    PuddleAsk.signIn();
     return true;
   };
-  const askCard = (n, params) => fetch(card(n, params)).then(async (x) => { if (x.status === 401 && gone()) throw { gone: true }; if (!x.ok) throw { status: x.status }; return x.json(); });
-  function askAgain(names, params, n) {
-    setTimeout(async () => {
-      if (params !== lastParams) return;
-      const got = await Promise.allSettled(names.map((x) => askCard(x, params)));
-      if (params !== lastParams || got.some((g) => g.reason?.gone)) return;
+  const askCard = (n, params, opt) => PuddleAsk.get(card(n, params), opt).then((x) => { if (x.status === 401 && gone()) throw { gone: true }; if (!x.ok) throw { status: x.status }; return x.data; });
+  function askAgain(names, ask, n) {
+    PuddleAsk.later(async () => {
+      if (ask !== last) return;
+      const got = await Promise.allSettled(names.map((x) => askCard(x, ask.params, { tries: n })));
+      if (ask !== last || got.some((g) => g.reason?.gone)) return;
+      names.forEach((x, i) => { if (got[i].status === 'fulfilled' && partsOf.id === ask.id) partsOf.got.set(x, got[i].value); });
       const ok = got.filter((g) => g.status === 'fulfilled').map((g) => g.value), still = names.filter((x, i) => got[i].status === 'rejected');
       if (ok.length && data) {
         const m = PuddleCards.merge(ok, { single: true });
@@ -215,23 +252,24 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
         if (m.people[0] && data.person) { for (const [k, v] of Object.entries(m.people[0])) if (k !== 'user_key') data.person[k] = v; data.rhythm = data.person.rhythm ?? data.rhythm; data.tools = data.person.toolList ?? data.tools; }
         draw();
       }
-      if (still.length) askAgain(still, params, n + 1);
-    }, Math.min(30_000, 1000 * 2 ** n));
+      if (still.length) askAgain(still, ask, n + 1);
+    }, PuddleAsk.wait(n));
   }
   const tries = {};
-  async function fetchCard(name, params) {
-    const r = await fetch(cards(name, params)).then((x) => (x.status === 401 && gone() ? null : x.ok ? x.json() : null)).catch(() => null);
-    if (params !== lastParams) return;
+  async function fetchCard(name, ask) {
+    const r = await PuddleAsk.get(cards(name, ask.params), { tries: tries[name] }).then((x) => (x.status === 401 && gone() ? null : x.data), () => null);
+    if (ask.id !== last.id) return;
     if (!r) {
+      if (ask !== last) return;
       tries[name] = (tries[name] || 0) + 1;
-      if (tries[name] <= 4) setTimeout(() => { if (params === lastParams) fetchCard(name, params); }, 1500 * 2 ** tries[name]);
-      else if (name === 'lines' && data && data.codeLines === undefined) { cardData.codeLines = []; data.codeLines = []; draw(); }
+      if (tries[name] > 4 && name === 'lines' && data && on?.id === ask.id && data.codeLines === undefined) { data.codeLines = []; draw(); }
+      PuddleAsk.later(() => { if (ask === last) fetchCard(name, ask); }, PuddleAsk.wait(tries[name]));
       return;
     }
     tries[name] = 0;
     Object.assign(cardData, r);
     try { const v = JSON.parse(kept()?.getItem(shown) || 'null'); if (v) kept()?.setItem(shown, JSON.stringify({ ...v, cards: cardData })); } catch {}
-    if (!data) return;
+    if (!data || on?.id !== ask.id) return;
     Object.assign(data, r); draw(); globalThis.PuddlePerf?.card(name);
   }
   load();
@@ -254,9 +292,11 @@ export function mountPerson(el, { api, cards = null, card = null, stream = null,
     } catch {} };
     connect();
   }
-  addEventListener('puddle:online', () => load());
+  addEventListener('puddle:online', () => { flight?.ctl.abort(); flight = null; load(); });
   addEventListener('puddle-colour', () => draw());
-  setInterval(() => { if (!document.hidden) draw(); }, 30_000);
+  const roll = () => { if (document.hidden) return; if (last && last.id !== PuddleWhen.id(range)) load(); draw(); };
+  setInterval(roll, 30_000);
+  document.addEventListener('visibilitychange', () => { if (last && last.id !== PuddleWhen.id(range)) roll(); });
   if (local) {
     const catchUp = async () => {
       const d = await fetch('/api/catchup').then((x) => (x.ok ? x.json() : null)).catch(() => null);

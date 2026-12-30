@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeDemo, DEMO_TEAM } from '../collector/demo.js';
+import { makeDemo, DEMO_TEAM, demoSetup } from '../collector/demo.js';
 
 const now = Date.parse('2026-10-14T13:00:00Z');
 let dir, demo;
@@ -30,6 +30,11 @@ test('demo team: separate database with every person and their way of working', 
   assert.ok(!by['Lena Fischer'].flags.length, 'steady person is not flagged');
   const leaks = (await q.exportEvents({ from: 0, to: now + 60_000 })).filter((e) => e.error && !/^(exit_code|tool_error|overloaded|ShellError|rate_limit_error)$/.test(e.error));
   assert.equal(leaks.length, 0);
+});
+
+test('demo team: one person has a report due', async () => {
+  const team = await demo.queries().team({ from: now - 7 * 86400_000, to: now, setup: demoSetup(now) }, 60);
+  assert.deepEqual(team.people.filter((p) => p.flags.some((f) => f.kind === 'report')).map((p) => p.name), ['Mei Chen']);
 });
 
 test('team page data follows the picked period: each person\'s days, the team\'s hours, time per project', async () => {

@@ -43,10 +43,10 @@ export function fromCodex(eventName, a) {
       const write = num(a.cache_write_token_count) ?? 0;
       return ['api_request', {
         ...base,
-        input_tokens: Math.max(0, input - cached), cache_read_tokens: cached,
+        input_tokens: Math.max(0, input - cached - write), input_fresh: true, cache_read_tokens: cached,
         cache_creation_tokens: write,
         output_tokens: output,
-        cost_usd: estimateCost(a.model, { input_tokens: Math.max(0, input - cached - write), cache_read_input_tokens: cached, cache_creation_input_tokens: write, output_tokens: output }),
+        cost_usd: estimateCost(a.model, { agent: 'codex', input_tokens: Math.max(0, input - cached), cache_read_input_tokens: cached, cache_creation_input_tokens: write, output_tokens: output, service_tier: a.service_tier }, Date.parse(a['event.timestamp']) || undefined),
         reasoning_tokens: num(a.reasoning_token_count),
         ttft_ms: num(a.ttft_ms), duration_ms: num(a.duration_ms),
         effort: a.model_reasoning_effort || a.reasoning_effort || null,

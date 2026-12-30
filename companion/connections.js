@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const CODEX_BEGIN = '# >>> puddle (managed by Puddle; remove with `puddle off`) >>>';
-const CODEX_END = '# <<< puddle <<<';
+const CODEX_END = /^# <<< (puddle|joule) <<<\s*$/m;
 const OLD_CODEX_BEGIN = '# >>> joule (managed by `joule`; remove with `joule off`) >>>';
+const CODEX_OURS = /^\s*(\[\s*otel\s*\]\s*(#.*)?|exporter\s*=.*Bearer (jl|pl)_.*|log_user_prompt\s*=.*)?$/;
 const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 const exists = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
 
@@ -23,9 +24,13 @@ export function agentConnections({ home, env = {}, token, url }) {
   else {
     const t = read(path.join(codexHome, 'config.toml')) || '';
     const a = t.indexOf(CODEX_BEGIN);
-    if (a >= 0) { const block = t.slice(a, t.indexOf(CODEX_END, a) >>> 0 || undefined); out.codex = block.includes(`Bearer ${token}`) && block.includes(`${url}/v1/logs`) ? 'connected' : 'stale'; }
+    if (a >= 0) {
+      const after = t.slice(a + CODEX_BEGIN.length), end = after.search(CODEX_END), block = after.slice(0, Math.max(end, 0));
+      const tidy = end >= 0 && !after.includes(CODEX_BEGIN) && block.split('\n').every((l) => CODEX_OURS.test(l));
+      out.codex = tidy && block.includes(`Bearer ${token}`) && block.includes(`${url}/v1/logs`) ? 'connected' : 'stale';
+    }
     else if (t.includes(OLD_CODEX_BEGIN)) out.codex = 'stale';
-    else out.codex = /^[ \t]*\[otel\]|^[ \t]*otel[ \t]*=/m.test(t) ? 'own' : 'missing';
+    else out.codex = /^[ \t]*\[[ \t]*otel[ \t]*(\]|\.[ \t]*exporter[ \t]*[\].])|^[ \t]*otel[ \t]*[=.]/m.test(t) ? 'own' : 'missing';
   }
   return out;
 }

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><link rel="icon" href="/brand/icon.svg"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<script>try { const q = new URLSearchParams(location.search).get("theme"), t = /^(auto|light|dark)$/.test(q || "") ? q : localStorage.getItem("cu-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
+<style>html{background:#f7f2e9}@media (prefers-color-scheme:dark){html:not([data-theme=light]){background:#17151a}}html[data-theme=dark]{background:#17151a}</style>
+<title>Report · Puddle</title>
+<script src="/fmt.js" data-inline></script><script>PuddleAsk.ahead(['/api/reports'])</script><link rel="preload" href="/vendor/outfit-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/tokens.css"><script src="/squircle.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/releases.css"><script src="/faces.js"></script><script src="/releases.js"></script>
+<style>
+.rp-page { --t1: 800 1.375rem/1.05 var(--font); --t2: 500 .875rem/1.35 var(--font); --t2b: 700 .875rem/1.35 var(--font); --t3: 500 .75rem/1.3 var(--font); max-width: 55rem; margin: 0 auto; padding: 1rem 1rem 4rem; display: grid; gap: var(--gap); }
+.rp-ico { display: block; width: 1rem; height: 1rem; flex: none; }
+.rp-none { margin: 2rem 0; font: var(--t2); color: var(--muted); text-align: center; }
+.rp-none code { font: 500 .8125rem ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink); }
+.rp-rep { display: grid; gap: var(--gap); }
+.rp-rep + .rp-rep { margin-top: 1.5rem; }
+.rp-one, .rp-one > .rl-pjs { display: contents; }
+.rp-bar { position: sticky; top: .5rem; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.125rem; padding: .625rem 1rem; border-radius: calc(.875rem * var(--sq)); background: var(--surface); box-shadow: var(--shadow); }
+.rp-bar > b { font: var(--t2b); }
+.rp-bar > span { display: inline-flex; align-items: center; gap: .3125rem; font: var(--t3); color: var(--muted); font-variant-numeric: tabular-nums; }
+.rp-bar > span .rp-ico { width: .75rem; height: .75rem; }
+</style>
+</head>
+<body>
+<main class="rp-page" id="rp" aria-busy="true"><section class="card sk" style="height:14.75rem"></section></main>
+<script src="/theme.js"></script>
+<script src="/me/report.js"></script>
+</body>
+</html>

@@ -1,6 +1,5 @@
 name: release
 
-
 on:
   push:
     tags: ['v*']
@@ -40,7 +39,7 @@ jobs:
         run: |
           if [ "$SIGN" = true ]; then export APPLE_CERTIFICATE="$CERT" APPLE_CERTIFICATE_PASSWORD="$CERT_PASSWORD" APPLE_SIGNING_IDENTITY="$IDENTITY"; fi
           npx --yes @tauri-apps/cli@2.12.6 build --bundles app
-      - name: Notarize it (a download opens with no warning)
+      - name: Notarize it
         if: env.SIGN == 'true'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}

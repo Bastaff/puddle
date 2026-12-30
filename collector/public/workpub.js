@@ -34,7 +34,7 @@
   const shown = new WeakMap();
   function example(el, show) {
     shown.get(el)?.destroy();
-    const t = PuddleWorkTree.card(el, { provider: sample(show), range: '7d', open: ['me'], colorOf: () => (globalThis.PuddleColour?.mine() ? PuddleColour.css(PuddleColour.mine()) : 'var(--s2)'), nameOf: () => 'You' });
+    const t = PuddleWorkTree.card(el, { provider: sample(show), range: '7d', open: ['me'], colorOf: () => (globalThis.PuddleColour?.mine() ? PuddleColour.css(PuddleColour.mine()) : 'var(--s2)'), nameOf: () => 'You', faceOf: () => globalThis.PuddleColour?.face?.({ photo: PuddleColour.photo?.() }) });
     shown.set(el, t);
     let tries = 0;
     const expand = () => { const c = el.querySelector('[data-conv][aria-expanded="false"]'); if (c) c.click(); else if (++tries < 30) requestAnimationFrame(expand); };

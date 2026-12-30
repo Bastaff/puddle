@@ -19,10 +19,19 @@ export const TEAM = 'QTZU933VL4';
 export const TEAM_REQUIREMENT = `=anchor apple generic and certificate leaf[subject.OU] = "${TEAM}"`;
 export const signedByTeam = (app) => run('/usr/bin/codesign', ['--verify', '-R', TEAM_REQUIREMENT, app]).then(() => true, () => false);
 
-export const placeFor = (bundle, fresh) => path.join(path.dirname(bundle), path.basename(fresh));
+export const bundleId = (app) => run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', path.join(app, 'Contents/Info.plist')]).then((r) => String(r.stdout).trim() || null, () => null);
+export const codeIntact = (app) => run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
+
+export const APP_NAME = /^(Puddle|Joule)( Dev)?\.app$/;
+export const placeFor = (bundle, fresh) => {
+  const name = path.basename(fresh);
+  if (!APP_NAME.test(name)) throw new Error('the download isn\'t named Puddle: not installed');
+  return path.join(path.dirname(bundle), name);
+};
 
 export const AUTO_AFTER = 24 * 3600_000;
-export function makeUpdater({ serviceUrl, log = () => {}, fetchImpl = fetch, current = currentVersion(), built = currentBuilt(), bundle = appBundle(), dir = null, now = () => Date.now() }) {
+export function makeUpdater({ serviceUrl, log = () => {}, fetchImpl = fetch, current = currentVersion(), built = currentBuilt(), bundle = appBundle(), dir = null, now = () => Date.now(),
+  release = !process.env.PUDDLE_DEV, intact = codeIntact, teamSigned = signedByTeam, idOf = bundleId }) {
   const state = { current, latest: null, available: false, status: 'idle', error: null, checked: null, since: null, staged: false, autoDue: false };
   const seenFile = dir ? path.join(dir, 'update.json') : null;
   const seen = () => { try { return JSON.parse(fs.readFileSync(seenFile, 'utf8')); } catch { return {}; } };
@@ -61,6 +70,7 @@ export function makeUpdater({ serviceUrl, log = () => {}, fetchImpl = fetch, cur
     try {
       const st = staged?.version === state.latest && fs.existsSync(staged.app) ? staged : await stage();
       work = st.work;
+      if (st === staged) await verify(st.app);
       const fresh = st.app, v = st.version, place = placeFor(bundle, fresh);
       const old = path.join(work, 'old.app');
       fs.renameSync(bundle, old);
@@ -69,13 +79,12 @@ export function makeUpdater({ serviceUrl, log = () => {}, fetchImpl = fetch, cur
       log(`updated ${current} → ${v}; restarting`);
       state.status = 'restarting';
       const label = /^[a-z0-9.]+$/.test(process.env.PUDDLE_COLLECTOR_LABEL || '') ? process.env.PUDDLE_COLLECTOR_LABEL : null;
-      const q = (p) => `"${p.replace(/"/g, '\\"')}"`;
       if (process.env.PUDDLE_COLLECTOR === '1' && label) {
         const uid = process.getuid?.() ?? 0;
-        spawn('/bin/sh', ['-c', `sleep 1; /bin/launchctl kickstart -k gui/${uid}/${label}${place !== bundle ? `; sleep 2; /usr/bin/open ${q(place)}` : ''}`], { detached: true, stdio: 'ignore' }).unref();
+        spawn('/bin/sh', ['-c', 'sleep 1; /bin/launchctl kickstart -k "$1"; [ -z "$2" ] || { sleep 2; exec /usr/bin/open "$2"; }', 'sh', `gui/${uid}/${label}`, place !== bundle ? place : ''], { detached: true, stdio: 'ignore' }).unref();
         setTimeout(() => process.exit(0), 300);
       } else {
-        spawn('/bin/sh', ['-c', `sleep 2; /usr/bin/open ${q(place)}`], { detached: true, stdio: 'ignore' }).unref();
+        spawn('/bin/sh', ['-c', 'sleep 2; exec /usr/bin/open "$1"', 'sh', place], { detached: true, stdio: 'ignore' }).unref();
         setTimeout(() => { try { process.kill(process.ppid, 'SIGTERM'); } catch {} process.exit(0); }, 300);
       }
     } catch (e) {
@@ -84,6 +93,16 @@ export function makeUpdater({ serviceUrl, log = () => {}, fetchImpl = fetch, cur
       staged = null; state.staged = false;
     }
     return state;
+  }
+  async function verify(app) {
+    await intact(app);
+    if ((release || (bundle && (await teamSigned(bundle)))) && !(await teamSigned(app))) throw new Error('the download isn\'t signed by Puddle\'s developer: not installed');
+    if (bundle) { const want = await idOf(bundle), got = await idOf(app); if (!want || got !== want) throw new Error(`the download is ${got || 'another app'}, not ${want || 'this app'}: not installed`); }
+    const read = (f) => { try { return fs.readFileSync(path.join(app, 'Contents/Resources/app/companion', f), 'utf8').trim(); } catch { return null; } };
+    const version = read('VERSION'), newBuilt = Number(read('BUILT')) || null;
+    if (version !== state.latest) throw new Error(`downloaded version ${version}, expected ${state.latest}`);
+    if (built && !(newBuilt > built)) throw new Error(`the download (built ${newBuilt || 'unknown'}) isn't newer than this copy (built ${built}): not installed`);
+    return version;
   }
   async function stage() {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-update-'));
@@ -96,10 +115,8 @@ export function makeUpdater({ serviceUrl, log = () => {}, fetchImpl = fetch, cur
       const apps = fs.readdirSync(work).filter((f) => f.endsWith('.app'));
       if (apps.length !== 1) throw new Error(`expected one app in the download, found ${apps.length}`);
       const app = path.join(work, apps[0]);
-      await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
-      if (bundle && (await signedByTeam(bundle)) && !(await signedByTeam(app))) throw new Error('the download isn\'t signed by Puddle\'s developer: not installed');
-      const version = fs.readFileSync(path.join(app, 'Contents/Resources/app/companion/VERSION'), 'utf8').trim();
-      if (version !== state.latest) throw new Error(`downloaded version ${version}, expected ${state.latest}`);
+      placeFor(bundle || work, app);
+      const version = await verify(app);
       if (staged?.work && staged.work !== work) fs.rmSync(staged.work, { recursive: true, force: true });
       staged = { version, app, work }; state.staged = true;
       return staged;

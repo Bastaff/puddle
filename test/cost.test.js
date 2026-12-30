@@ -7,11 +7,11 @@ import { setupReport } from '../companion/report.js';
 test('the helper counts its own cost: reads of session logs, status line runs, an hourly row kept on the Mac', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-cost-'));
   let t = Date.parse('2026-10-30T10:00:00Z'), st = null;
-  const cost = makeCost({ dir, reads: () => st, now: () => t, timers: false });
+  const cost = makeCost({ dir, now: () => t, timers: false });
   try {
     st = { lastRun: t, lastDurationMs: 1200, bytesRead: 40e6, historyBytes: 100e6 };
-    cost.sample(); cost.sample();
-    st = { ...st, lastRun: t + 30_000, lastDurationMs: 300, bytesRead: 2e6 };
+    cost.read(st); cost.read({ ...st, error: 'reading stopped' });
+    cost.read({ ...st, lastRun: t + 30_000, lastDurationMs: 300, bytesRead: 2e6 });
     cost.sample();
     cost.statusLine(); cost.statusLine();
     let s = cost.summary();
@@ -71,4 +71,14 @@ test('the helper counts its own stops on an error for the check-in: the time and
     const kept = fs.readFileSync(stopsFile(dir), 'utf8');
     assert.doesNotMatch(kept, /secret|locked|function/);
   } finally { cost.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('stops older than 14 days are not kept', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-stops-')), t = Date.parse('2026-11-18T10:00:00Z'), day = 864e5;
+  try {
+    for (const ago of [40, 15, 13, 1]) noteStop(dir, new TypeError('x'), t - ago * day);
+    fs.appendFileSync(stopsFile(dir), '{broken\n');
+    noteStop(dir, new TypeError('x'), t);
+    assert.deepEqual(fs.readFileSync(stopsFile(dir), 'utf8').trim().split('\n').map((l) => (t - JSON.parse(l).t) / day), [13, 1, 0]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

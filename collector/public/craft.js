@@ -56,7 +56,7 @@ const ticks = (bs, X, w, y, W) => [0, Math.floor((bs.length - 1) / 2), bs.length
   return `<text x="${start ? Math.max(14, X(i)) : end ? Math.min(W - 14, X(i) + w) : X(i) + w / 2}" y="${y}" class="cr-lab" text-anchor="${start ? 'start' : end ? 'end' : 'middle'}">${bs[i].label.toUpperCase()}</text>`;
 }).join('');
 const keys = (list) => `<div class="cr-keys">${list.map(([l, c, v]) => `<span><i style="background:${c}"></i>${esc(l)}${v != null ? ` <b>${esc(v)}</b>` : ''}</span>`).join('')}</div>`;
-const perH = (p) => { const m = /(\d+) days/i.exec(p || ''); return m ? `<b class="cr-pd" title="${esc(p)}">${m[1]}D</b>` : esc(p); };
+const perH = (p) => { const m = /(\d+) days/i.exec(p || ''); return m ? `<b class="cr-pd">${m[1]}D</b>` : esc(p); };
 const shell = (id, title, period, big, line, body = '', foot = '', size = 'l') => `<section class="card cr cr-${id} cr-${size}" data-sz="${size}" data-learn="cr:${id}"><header><h2>${title}</h2>${size === 's' ? '' : `<span class="cr-per">${perH(period)}</span>`}</header>
   <p class="cr-big">${big}</p>${line ? `<p class="cr-line">${line}</p>` : ''}${body}${size === 'l' ? foot : ''}</section>`;
 const none = (id, title, period, big, line, size) => shell(id, title, period, big, line, '<p class="cr-nodata">No data yet</p>', '', size).replace('<section class="card cr ', '<section data-none="1" class="card cr ');
@@ -286,39 +286,73 @@ const leverage = {
   },
 };
 
+const daysKept = new Map();
 const week = {
-  html({ p, r, size }) {
-    if (!r?.heat) return none('week', 'Your week', 'Usual week', '—', 'no usual week yet', size);
-    const style = (p.profile?.facts || []).find((f) => f.key === 'style')?.text;
-    const word = style ? style.split(' ')[0] : null;
-    const peak = (r.peakHours || []).slice(0, 2).map(hh);
-    const big = word ? esc(word[0].toUpperCase() + word.slice(1)) : peak[0] || '—';
-    const line = peak.length ? `busiest at ${size === 's' ? peak[0] : peak.join(' and ')}` : '';
-    return shell('week', 'Your week', '', big, line, '<div class="cr-heat cr-fit"></div>', '', size);
+  span() { return PuddleWhen.span('90d'); },
+  slot(p) {
+    const base = globalThis.PuddleWorkSite?.scope?.() || {}, { from, to } = week.span();
+    return { id: JSON.stringify([base, p?.user_key ?? null, from]), base, from, to };
+  },
+  grid(s) {
+    const { from, to } = week.span(), today = PuddleWhen.addDays(to, -1), byKey = new Map();
+    if (s?.a) s.a.forEach((v, i) => byKey.set(key(new Date(s.start + i * s.step + 432e5)), v || 0));
+    const monday = PuddleWhen.addDays(today, -((new Date(today).getDay() + 6) % 7)), first = PuddleWhen.addDays(monday, -84);
+    const cells = Array.from({ length: 91 }, (_, i) => { const t = PuddleWhen.addDays(first, i), k = key(new Date(t)); return { t, k, on: t >= from && t <= today, v: byKey.get(k) || 0 }; });
+    const hit = cells.filter((c) => c.on && c.v > 0).map((c) => c.v).sort((a, b) => a - b);
+    const level = (v) => (v <= 0 ? 0 : 1 + Math.min(5, Math.floor((6 * hit.indexOf(v)) / hit.length)));
+    for (const c of cells) c.l = c.on ? level(c.v) : -1;
+    return { cells, total: sum(hit), worked: hit.length, max: hit.at(-1) || 0, today: key(new Date(today)) };
+  },
+  body(g, size) {
+    const mo = Array(13).fill(''), at = [];
+    for (let w = 0; w < 13; w++) {
+      const t = g.cells[w * 7].t, prev = w ? g.cells[(w - 1) * 7].t : null;
+      if (prev && new Date(t).getMonth() === new Date(prev).getMonth()) continue;
+      if (at.length && w - at.at(-1) < 3) mo[at.pop()] = '';
+      mo[w] = new Date(t).toLocaleDateString('en', { month: 'short' }); at.push(w);
+    }
+    const sq = g.cells.map((c, i) => (c.l < 0 ? '<i class="off"></i>' : `<i data-k="${c.k}" data-l="${c.l}" class="cr-sqc${c.k === g.today ? ' now' : ''}" style="--d:${(i % 7) + Math.floor(i / 7)}"></i>`)).join('');
+    const months = size === 's' ? '' : `<div class="cr-dmo">${mo.map((m) => `<span>${m}</span>`).join('')}</div>`;
+    const keyRow = size === 'l' ? `<div class="cr-dkey">0<i data-l="0"></i><i data-l="2"></i><i data-l="4"></i><i data-l="6"></i>${hrs(g.max)}</div>` : '';
+    return `<div class="cr-dp">${months}<div class="cr-dg" role="img" aria-label="Agent time per day, last 13 weeks">${sq}</div>${keyRow}</div>`;
+  },
+  html({ p, period, size }) {
+    const got = daysKept.get(week.slot(p).id)?.s, g = got && week.grid(got);
+    const per = 'Last 90 days';
+    if (got && !g.worked) return none('week', 'Days', per, '—', '', size);
+    const big = g ? hrs(g.total) : '—', line = g ? (size === 's' ? 'agent time' : `agent time · ${nf(g.worked)} ${g.worked === 1 ? 'day' : 'days'}`) : '';
+    return shell('week', 'Days', per, big, line, `<div class="cr-days">${g ? week.body(g, size) : ''}</div>`, '', size);
+  },
+  async load(p) {
+    const sl = week.slot(p), had = daysKept.get(sl.id);
+    if (had && (had.p || Date.now() - had.at < 6e5)) return had.p || had.s;
+    const e = { ...had, p: globalThis.PuddleWorkSite ? PuddleWorkSite.get('series', { range: '90d', person: p?.user_key }, sl.base).then((r) => r.data, () => null) : Promise.resolve(null) };
+    daysKept.set(sl.id, e);
+    const s = await e.p;
+    e.p = null;
+    if (s?.a) { e.s = s; e.at = Date.now(); } else if (!e.s) daysKept.delete(sl.id);
+    return e.s;
   },
   draw(card, ctx, opt) {
-    const { r } = ctx, { hover } = opt;
-    const el = card?.querySelector('.cr-heat'); if (!el) return;
-    const W = Math.max(60, el.clientWidth || 360), AH = Math.max(70, el.clientHeight || 220), LEFT = W < 200 ? 30 : W < 260 ? 40 : 52, PAD = W < 260 ? 6 : 14, gap = AH < 140 || W < 200 ? 2 : 5;
-    const B = (W - LEFT - PAD) / 24 >= 14 ? 24 : (W - LEFT - PAD) / 12 >= 14 ? 12 : 8, step = 24 / B, blocks = r.heat.map((row) => Array.from({ length: B }, (_, b) => sum(row.slice(b * step, b * step + step))));
-    const ch = Math.max(7, Math.min(44, (AH - 22 - 6 * gap) / 7)), cw = Math.max(1, (W - LEFT - PAD - (B - 1) * gap) / B);
-    const mx = Math.max(1e-9, ...blocks.flat());
-    const tone = (v) => (v <= 0.02 ? 'var(--cal0)' : v < 0.2 ? 'var(--seq1)' : v < 0.4 ? 'var(--seq2)' : v < 0.6 ? 'var(--seq3)' : v < 0.8 ? 'var(--seq4)' : 'var(--seq6)');
-    const now = new Date(r.now || Date.now()), td = (now.getDay() + 6) % 7, tb = Math.floor(now.getHours() / step);
-    let out = '';
-    blocks.forEach((row, d) => {
-      const y = d * (ch + gap);
-      out += `<text x="${PAD}" y="${y + ch * 0.5 + 4}" class="cr-lab${d === td ? ' b' : ''}">${DAYS[d].toUpperCase()}</text>`;
-      row.forEach((v, b) => { out += `<rect data-d="${d}" data-b="${b}" x="${LEFT + b * (cw + gap)}" y="${y}" width="${cw}" height="${ch}" rx="${Math.min(10, ch / 3.2)}" fill="${tone(v / mx)}" class="cr-sqc" style="--d:${d + b}"/>`; });
-    });
-    out += `<rect x="${LEFT + tb * (cw + gap) - 3}" y="${td * (ch + gap) - 3}" width="${cw + 6}" height="${ch + 6}" rx="${Math.min(12, ch / 3 + 2)}" class="cr-now"/>`;
-    const H = 7 * (ch + gap) + 16;
-    out += (W < 200 ? [0, 12] : [0, 6, 12, 18]).map((h) => `<text x="${LEFT + (h / step) * (cw + gap)}" y="${H - 2}" class="cr-lab">${hh(h)}</text>`).join('');
-    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="When you usually work, by day and hour">${out}</svg>`;
-    anim(card, 'week');
-    if (hover) for (const c of el.querySelectorAll('rect[data-d]')) hover(c, () => { const d = +c.dataset.d, b = +c.dataset.b; return tip(`${DAYS[d]} ${hh(b * step)}–${hh((b + 1) * step % 24)}`, blocks[d][b] >= 1 ? [['Usually', hm(blocks[d][b]), 'var(--seq4)']] : [['Usually quiet', '']]); });
-    keep(el, () => week.draw(card, ctx, opt));
-  }
+    const { p } = ctx, { hover } = opt, size = sz(card), shown = daysKept.get(week.slot(p).id)?.s;
+    const fill = (s) => {
+      if (!card.isConnected || !s?.a) return;
+      const g = week.grid(s);
+      if (s !== shown) {
+        const fresh = document.createElement('template'); fresh.innerHTML = week.html({ p, size }).trim();
+        const node = fresh.content.firstElementChild; node.dataset.card = 'week';
+        card.replaceChildren(...node.childNodes);
+        if (node.dataset.none) card.dataset.none = '1'; else delete card.dataset.none;
+        anim(card, 'week');
+      }
+      if (hover) for (const c of card.querySelectorAll('.cr-dg i[data-k]')) hover(c, () => {
+        const v = g.cells.find((x) => x.k === c.dataset.k)?.v || 0, name = new Date(`${c.dataset.k}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+        return tip(name, v > 0 ? [['Agent time', hm(v), getComputedStyle(c).backgroundColor]] : [['No agent time', '']]);
+      });
+    };
+    if (shown) fill(shown);
+    week.load(p).then((s) => { if (s && s !== shown) fill(s); });
+  },
 };
 
 const autopilot = (p) => (p.decisions ? 1 - (p.asks || 0) / p.decisions : null);

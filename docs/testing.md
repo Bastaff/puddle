@@ -14,7 +14,7 @@ falls back to the test's imports and records that test again on this run. Where 
 by hand.
 
 ```
-npm test -- --record             # records what every test runs into test/uses.json (run it in chunks of under 5 min)
+npm test -- --record             # records what every test runs into test/uses.json
 ```
 
 ## By kind of change
@@ -39,15 +39,12 @@ A change meant to make Puddle faster, or one to `collector/queries.js`, `sql.js`
 ## Rules
 
 - Never skip a test that `test:changed` picked because it looks unrelated: it uses the file.
-- A failing test that passes alone was slowed by the rest of the run. Re-run that file alone before calling it broken.
-- Heavy runs one at a time, under `nice`.
+- Re-run a failing test file alone before calling it broken.
 
 ## How `npm test` runs them
 
-- Files with a browser or the website demo run alone.
+- Files with a browser or the demo run alone.
 - All others run side by side: up to half the cores, while free memory allows.
-- Free memory: `memory_pressure` minus 10 % kept, minus what running files may still take.
-- Peaks and times: the last 5 passing runs, else `test/weights.json`.
 - Waits in tests: `slow(ms)` from `test/port.js` (× load per core); fake clocks where timing is the point.
 - Time limit per file: 3 × its usual time, at least 60 s, × load per core.
 - Each file prints its time and peak; the end line prints the run's.

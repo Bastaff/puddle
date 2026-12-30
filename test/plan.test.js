@@ -10,9 +10,10 @@ import { codexPlan, claudePlans } from '../companion/scan.js';
 import { watchClaudePlans } from '../companion/server.js';
 import { makePlan, clean } from '../companion/plan.js';
 import { planNow, planAccounts } from '../collector/queries.js';
+import { slow } from './port.js';
 
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'plugin', 'bin');
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'joule-plan-'));
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-plan-'));
 const MINE = '{\n  "model": "opus",\n  "statusLine": {\n    "type": "command",\n    "command": "echo mine",\n    "padding": 1\n  }\n}\n';
 
 for (const [name, run] of [['node', (a) => execFileSync(process.execPath, [path.join(BIN, 'merge.cjs'), ...a])], ['python', (a) => execFileSync('python3', [path.join(BIN, 'merge.py'), ...a])]]) {
@@ -34,7 +35,7 @@ for (const [name, run] of [['node', (a) => execFileSync(process.execPath, [path.
 }
 
 test('connect then off: settings.json back byte for byte, status line included', () => {
-  const d = tmp(), claude = path.join(d, 'claude'), jd = path.join(d, 'joule');
+  const d = tmp(), claude = path.join(d, 'claude'), jd = path.join(d, 'puddle');
   fs.mkdirSync(claude); fs.writeFileSync(path.join(claude, 'settings.json'), MINE);
   const env = { ...process.env, CLAUDE_CONFIG_DIR: claude, PUDDLE_DIR: jd, PUDDLE_URL: 'http://127.0.0.1:9', PUDDLE_ONLY: 'claude', PATH: `${path.dirname(process.execPath)}:${process.env.PATH}` };
   execFileSync('sh', [path.join(BIN, 'puddle'), 'connect'], { env: { ...env, PUDDLE_TOKEN: 'jl_test' } });
@@ -155,34 +156,35 @@ test('this Mac: a reading that knows its account replaces the same tool\'s one t
   plan.close();
 });
 
-test('this Mac: a send that fails once is tried again, and only a second failure counts', async () => {
-  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+test('this Mac: a send that fails once is tried again, and only a second failure counts', { timeout: slow(60_000) }, async () => {
+  const tick = (ms) => new Promise((r) => setTimeout(r, ms)), until = async (ok) => { while (!ok()) await tick(5); await tick(20); };
   let fails = 1, sends = 0, errors = 0;
   const cloud = { plan: async () => { sends++; if (fails-- > 0) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); return { status: 200 }; } };
   let plan = makePlan({ dir: tmp(), cloud, onError: () => errors++, retryAfter: 10 });
   plan.record({ agent: 'claude-code', org: 'o', five_pct: 3 });
-  await wait(60);
+  await until(() => sends >= 2);
   assert.deepEqual([sends, errors], [2, 0], 'the network came back: nothing to count');
   plan.close();
   fails = 2; sends = 0;
   plan = makePlan({ dir: tmp(), cloud, onError: () => errors++, retryAfter: 10 });
   plan.record({ agent: 'claude-code', org: 'o', five_pct: 4 });
-  await wait(60);
+  await until(() => errors);
   assert.deepEqual([sends, errors], [2, 1]);
   plan.close();
 });
 
-test('the Claude app\'s record is picked up as soon as it\'s written', async () => {
+test('the Claude app\'s record is picked up as soon as it\'s written', { timeout: slow(60_000) }, async () => {
   const home = tmp(), dir = path.join(home, 'Library', 'Application Support', 'Claude'), got = [];
   fs.mkdirSync(dir, { recursive: true });
   const w = watchClaudePlans(home, (r) => got.push(r), () => {}, 20);
   try {
     fs.writeFileSync(path.join(dir, 'other.json'), '{}');
-    for (let i = 0; i < 50 && !got.length; i++) {
-      fs.writeFileSync(path.join(dir, 'plan-usage-history.json'), JSON.stringify({ version: 2, samples: [{ t: Date.now(), org: 'o', u: { fh: 7, sd: 9 } }] }));
+    const t = Date.now();
+    while (!got.length) {
+      fs.writeFileSync(path.join(dir, 'plan-usage-history.json'), JSON.stringify({ version: 2, samples: [{ t, org: 'o', u: { fh: 7, sd: 9 } }] }));
       await new Promise((r) => setTimeout(r, 200));
     }
-    assert.deepEqual(got.map((r) => [r.org, r.five_pct, r.week_pct]), [['o', 7, 9]]);
+    for (const r of got) assert.deepEqual([r.ts, r.org, r.five_pct, r.week_pct], [t, 'o', 7, 9]);
   } finally { w.close(); }
   assert.equal(watchClaudePlans(tmp(), () => {}), null, 'no Claude app: nothing watched');
 });

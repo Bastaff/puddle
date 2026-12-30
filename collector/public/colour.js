@@ -47,11 +47,17 @@
   api.inkOf = (p) => ink(api.of(p));
   api.mine = () => me?.colour ?? null;
   api.isMe = isMe;
+  const OURS = /^\/(?:p|api\/me\/photo)\/[\w./-]+$/, broken = new Set();
+  api.photoOf = (p) => { const src = isMe(p) && me.photo !== undefined ? me.photo : p?.photo; return OURS.test(src || '') && !broken.has(src) ? src : null; };
+  api.face = (p) => { const src = api.photoOf(p); return src ? `<img class="who-ph" data-face src="${src}" alt="" decoding="sync">` : ''; };
+  api.photo = (src) => { if (src !== undefined && me) set({ photo: src }); return me?.photo || null; };
+  document.addEventListener('error', (e) => { const x = e.target; if (x.hasAttribute?.('data-face')) { broken.add(x.getAttribute('src') || x.getAttribute('href')); x.remove(); } }, true);
+  addEventListener('online', () => broken.clear());
   api.accent = (n) => {
     if (!isColour(n)) { root.style.removeProperty('--you'); root.style.removeProperty('--you-on'); return; }
     root.style.setProperty('--you', css(n)); root.style.setProperty('--you-on', ink(n));
   };
-  const initialOf = (name) => ([...String(name || '').trim()][0] || '?').toUpperCase();
+  const initialOf = (name) => globalThis.PuddleFmt?.initial?.(name) || ([...String(name || '').trim()][0] || '?').toUpperCase();
   const button = () => {
     const b = document.getElementById('you-btn'); if (!b) return;
     const s = b.firstElementChild, w = b.parentElement;
@@ -61,12 +67,12 @@
   };
   const emit = () => dispatchEvent(new CustomEvent('puddle-colour', { detail: me?.colour ?? null }));
   const set = (v) => {
-    const was = me?.colour;
+    const was = me?.colour, had = me?.photo;
     me = { ...(me || {}), ...v };
     kept.set(me);
     if (mePage()) api.accent(me.colour);
     button();
-    if (me.colour !== was) emit();
+    if (me.colour !== was || (me.photo || null) !== (had || null)) emit();
   };
   let held = 0, loading = null, lastLoad = 0;
   const SAVE_WAIT = 700, SAVE_GAP = 2000;
@@ -85,11 +91,11 @@
   api.load = () => {
     if (!wants()) return Promise.resolve(me);
     lastLoad = Date.now();
-    return (loading ||= fetch('/api/me/colour', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : r.status === 401 ? { out: true } : null)).then((d) => {
+    return (loading ||= PuddleAsk.get('/api/me/colour', { cache: 'no-store' }).then((r) => (r.ok ? r.data : r.status === 401 ? { out: true } : null)).then((d) => {
       if (d?.out && me) { api.close(false); me = null; kept.set(null); button(); emit(); return me; }
       if (!d || !isColour(d.colour) || save.timer || save.pending != null || Date.now() - held < 4000) return me;
       save.saved = d.picked ? d.colour : null;
-      set({ colour: d.colour, picked: Boolean(d.picked), key: d.key ?? null, name: d.name || me?.name || '', solo: Boolean(d.solo) });
+      set({ colour: d.colour, picked: Boolean(d.picked), key: d.key ?? null, name: d.name || me?.name || '', solo: Boolean(d.solo), ...('photo' in d ? { photo: d.photo } : {}) });
       return me;
     }, () => me).finally(() => { loading = null; }));
   };
@@ -159,15 +165,15 @@
     addEventListener('resize', () => requestAnimationFrame(() => requestAnimationFrame(() => { if (isOpen()) place(); })));
   }
   function place() {
-    const r = pk.btn.getBoundingClientRect(), w = pk.el.offsetWidth, cw = root.clientWidth;
-    pk.el.style.setProperty('--pk-dx', `${Math.max(0, Math.min(cw - 8 - r.right, 16 - (r.right - w)))}px`);
+    const r = pk.btn.getBoundingClientRect(), w = pk.el.offsetWidth, cw = root.clientWidth, edge = Math.min(parseFloat(getComputedStyle(root).fontSize), (cw - w) / 2);
+    pk.el.style.setProperty('--pk-dx', `${Math.min(cw - edge - r.right, Math.max(0, edge - (r.right - w)))}px`);
   }
   function view(v, focus) {
     pk.el.dataset.view = v;
     if (v === 'colour') {
       pk.saw = true; stopFx();
       const ini = initialOf(me.name), name = String(me.name || '').trim();
-      pk.av.textContent = ini; pk.nm.textContent = name; pk.nm.hidden = !name;
+      pk.av.textContent = ini; pk.av.insertAdjacentHTML('beforeend', api.face(me)); pk.nm.textContent = name; pk.nm.hidden = !name;
       for (const b of pk.sws) b.firstElementChild.textContent = ini;
       mark(me.colour);
     } else globalThis.PuddleBar?.menu?.(pk.list, { done: (back) => api.close(back), colour: () => view('colour', true) });
@@ -209,7 +215,7 @@
     }
     button();
     if (!wants()) return;
-    if (q.get('demo') !== '1' || me) api.load().then(() => { if (mePage() && me && !me.picked && document.getElementById('you-btn')) api.open('colour'); });
+    if (q.get('demo') !== '1' || me) (lastLoad ? Promise.resolve(loading) : api.load()).then(() => { if (mePage() && me && !me.picked && document.getElementById('you-btn')) api.open('colour'); });
     document.addEventListener('visibilitychange', () => { if ((me || q.get('demo') !== '1') && !document.hidden && Date.now() - lastLoad > 10_000) api.load(); });
     setInterval(() => { if ((me || q.get('demo') !== '1') && !document.hidden) api.load(); }, 60_000);
   };

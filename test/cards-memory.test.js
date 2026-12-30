@@ -51,7 +51,7 @@ test('card tables built in small steps are the same as built all at once', async
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the website's busiest day builds its card tables within a small heap (production runs in 512 MiB)", () => {
+test("a busy day builds its card tables within a small heap", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-cards-'));
   try {
     const file = path.join(dir, 'busy.db');

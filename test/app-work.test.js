@@ -18,7 +18,7 @@ test('the app\'s helper answers the Work tree like the website: tree, series and
   const now = Date.now(), rows = [];
   const conv = (sid, t0, steps) => {
     const who = { 'user.account_uuid': 'u1', 'session.id': sid, 'prompt.id': `p-${sid}` };
-    rows.push(eventRow('user_prompt', t0, { ...who, prompt_length: 5 }));
+    rows.push(eventRow('user_prompt', t0, { ...who, prompt_length: 5, 'prompt.source': 'typed' }));
     for (let m = 0; m < steps; m++) {
       rows.push(eventRow('api_request', t0 + m * MIN + 1000, { ...who, request_id: `r-${sid}-${m}`, model: 'claude-opus-5-5', input_tokens: 10, output_tokens: 20, cost_usd: 0.1 }));
       rows.push(eventRow('tool_result', t0 + m * MIN + 30_000, { ...who, tool_name: m % 2 ? 'Read' : 'Bash', success: 'true', duration_ms: 6000 }));
@@ -76,9 +76,14 @@ test('the app\'s helper answers the Work tree like the website: tree, series and
     for (const t of tools.body) assert.deepEqual(Object.keys(t).sort(), ['minutes', 'n', 'name']);
 
     assert.equal((await get(`/api/work/tree?${span}&person=someone-else`)).status, 404, 'nobody else\'s work');
+    assert.deepEqual((await get(`/api/work/tree?${span}&person=me&open=1`)).body, opened.body, 'person=me: this Mac\'s person');
+    const day = `from=${now - 60_000}&to=${now + MIN}`, whole = await get(`/api/work/open?${day}&tz=0&range=1d&wider=7d:${now - 864e5}-${now + MIN}&project=scratch`);
+    assert.deepEqual([whole.status, whole.body.range, whole.body.found, whole.body.keys], [200, '7d', true, ['u1']], 'a page opens on the first period that has the project');
+    assert.deepEqual(whole.body.answers.map(([what, q]) => [what, Boolean(q.all), Boolean(q.open)]), [['tree', false, false], ['series', false, false], ['tools', false, false], ['tree', false, true], ['tree', true, true]]);
+    assert.deepEqual(whole.body.answers[2][2], tools.body, 'the same answer as asked alone');
     const page = await fetch(`${base}/work?person=u1&range=7d`);
     assert.equal(page.status, 200);
     const html = await page.text();
-    for (const s of ['/worktree.js', '/worksite.js', '/work.js']) assert.ok(html.includes(`src="${s}"`), s);
+    for (const s of [/src="\/all\/[^"]*\+worktree[^"]*\.js\?v=/, /PuddleWorkSite = /, /src="\/work\.js\?v=/]) assert.match(html, s);
   } finally { me.close(); await new Promise((r) => setTimeout(r, 300)); fs.rmSync(root, { recursive: true, force: true }); }
 });

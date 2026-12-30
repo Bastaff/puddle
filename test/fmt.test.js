@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { scriptsInOrder } from './page-scripts.js';
 
 const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
-const there = (p) => fs.existsSync(new URL(`../${p}`, import.meta.url));
 const ctx = {}; vm.runInNewContext(read('collector/public/fmt.js'), ctx);
 const F = ctx.PuddleFmt;
 
@@ -27,18 +27,7 @@ test('how long ago, in one short unit', () => {
 test('every page that runs a script needing the formats loads them first', () => {
   const dirs = ['collector/public', 'companion/public', 'companion/public/me'];
   const files = dirs.flatMap((d) => fs.readdirSync(new URL(`../${d}`, import.meta.url)).filter((n) => /\.(js|html)$/.test(n)).map((n) => `${d}/${n}`));
-  const path = (src, from) => (src.startsWith('/me/') || (from.startsWith('companion/public/') && there(`companion/public${src}`)) ? `companion/public${src}` : `collector/public${src}`);
-  const needs = (p, g, src) => there(p) && read(p).includes(g) && !read(p).includes(`import '${src}';`);
-  for (const shell of [...files.filter((f) => f.endsWith('.html')), ...['service/team-pages.js', 'service/you-page.js'].filter(there)]) {
-    const tags = [...read(shell).matchAll(/<script[^>]*\ssrc="(\/[\w/.-]+\.js)"/g)].map((m) => m[1]);
-    if (tags.includes('/bar.js')) assert.match(read(shell), /<\/header>\s*<script src="\/bar\.js">/, `${shell}: the bar's script must come right after its header`);
-    for (const [g, src] of [['PuddleFmt', '/fmt.js'], ['PuddleLook', '/look.js']]) {
-      const first = tags.findIndex((s) => s !== src && needs(path(s, shell), g, src));
-      if (first < 0) continue;
-      const at = tags.indexOf(src);
-      assert.ok(at >= 0 && at < first, `${shell} runs ${tags[first]} before ${src}`);
-    }
-  }
+  scriptsInOrder(files.filter((f) => f.endsWith('.html')));
   for (const f of files.filter((n) => n.endsWith('.js') && !n.endsWith('/fmt.js'))) assert.doesNotMatch(read(f), /const esc = \(s\) => String\(s \?\? ''\)/, `${f} has its own esc`);
   for (const f of files.filter((n) => n.endsWith('.js') && !n.endsWith('/look.js'))) assert.doesNotMatch(read(f), /Gone quiet|all clear<\/span>/, `${f} has its own Needs a look text`);
 });
@@ -55,4 +44,28 @@ test('Needs a look reads the same on Me and on the team page', () => {
   assert.equal(L.plans({ plan: { stale: true } }).length, 0);
   assert.equal(L.plans({ plan: { agents: [{}, {}] } }).length, 2);
   assert.equal(L.plans({ plan: { week_pct: 5 } }).length, 1);
+});
+
+test('a pack asks once and hands each answer to whoever asks for it; a lost pack is asked again one by one', async () => {
+  const asked = []; let lose = false;
+  const answer = (u) => (u === '/api/b' ? [404, { error: 'not found' }] : [200, { u }]);
+  const fetch = async (url) => {
+    asked.push(url);
+    const of = url.startsWith('/api/pack') ? new URL(url, 'http://x').searchParams.getAll('of') : null;
+    if (of && lose) return { ok: false, status: 500, headers: new Headers(), json: async () => ({}) };
+    const [status, data] = of ? [200, of.map(answer)] : answer(url);
+    return { ok: status === 200, status, headers: new Headers(), json: async () => data };
+  };
+  const c = { fetch, AbortController, setTimeout, clearTimeout, URLSearchParams }; vm.runInNewContext(read('collector/public/fmt.js'), c);
+  const A = c.PuddleAsk, url = (l) => `/api/pack?${l.map((u) => `of=${encodeURIComponent(u)}`).join('&')}`;
+  A.ahead([['/api/a', '/api/b'], '/api/c', ['/api/d'], '/api/e'], 3);
+  assert.deepEqual(asked, [url(['/api/a', '/api/b']), '/api/c', url(['/api/d'])], 'a pack is one early call, and the fourth waits');
+  const a = await A.get('/api/a'), b = await A.get('/api/b');
+  assert.deepEqual([a.ok, a.data.u, b.ok, b.status, asked.length], [true, '/api/a', false, 404, 3]);
+  await A.get('/api/a');
+  assert.equal(asked.at(-1), '/api/a', 'an early answer is used once');
+  asked.length = 0; lose = true;
+  A.ahead([['/api/f', '/api/g']]);
+  const both = await Promise.all([A.get('/api/f'), A.get('/api/g')]);
+  assert.deepEqual([both.map((r) => r.data.u), asked], [['/api/f', '/api/g'], [url(['/api/f', '/api/g']), '/api/f', '/api/g']]);
 });

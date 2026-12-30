@@ -22,7 +22,7 @@ test('the folder: ~/.puddle, or ~/.joule until the app has moved it', () => {
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
-test('a request from Puddle\'s own page: x-puddle, or x-joule from a page loaded before the rename', () => {
+test('a request from Puddle\'s own page: x-puddle, or x-joule from an older page', () => {
   assert.ok(fromPuddle({ headers: { 'x-puddle': '1' } }));
   assert.ok(fromPuddle({ headers: { 'x-joule': '1' } }));
   assert.ok(!fromPuddle({ headers: {} }));

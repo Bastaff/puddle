@@ -23,6 +23,9 @@ test('learn mode explains built-in tools, MCP tools and dashboard parts in plain
   assert.match(mcp, /several steps in one go/);
   assert.match(LEARN.tool('mcp__linear__list_issues'), /Linear.*searches or lists/);
   assert.match(LEARN.tool('SomethingNew'), /tool Claude used/);
-  for (const k of ['card:team', 'card:when', 'card:what', 'card:issues', 'card:map', 'card:prompts', 'card:tokens', 'card:code', 'card:models', 'card:plugins', 'cat:mcp', 'flag:friction', 'feat:subagents', 'mix:Effort', 'bar:learn', 'bar:arrange']) assert.ok(LEARN.explain(k).length > 40, k);
+  for (const k of ['card:team', 'card:when', 'card:what', 'card:issues', 'card:map', 'card:prompts', 'card:tokens', 'card:code', 'card:models', 'card:plugins', 'card:releases', 'cr:releases', 'cr:ripples', 'cat:mcp', 'flag:friction', 'feat:subagents', 'mix:Effort', 'bar:learn', 'bar:arrange']) assert.ok(LEARN.explain(k).length > 40, k);
+  assert.match(LEARN.explain('cr:releases'), /run \/puddle-report\..*last 7 days.*git tag.*Next/);
+  LEARN.command = '/puddle-report-dev';
+  for (const k of ['cr:releases', 'cr:ripples', 'card:releases']) { assert.match(LEARN.explain(k), /\/puddle-report-dev/, k); assert.doesNotMatch(LEARN.explain(k), /[{}]/, k); }
   assert.ok(!LEARN.tool('<img src=x>').includes('<img'), 'tool names are escaped');
 });

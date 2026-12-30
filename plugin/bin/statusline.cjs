@@ -48,8 +48,9 @@ function shape(rl) {
 function send(reading) {
   return new Promise((done) => {
     const body = JSON.stringify(reading);
+    let key = ''; try { key = fs.readFileSync(path.join(DIR, 'local-key'), 'utf8').trim(); } catch {}
     const req = http.request({ host: '127.0.0.1', port: PORT, path: '/api/statusline', method: 'POST', timeout: 250,
-      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'x-puddle': '1' } }, (res) => { res.resume(); res.on('end', () => done()); });
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'x-puddle': '1', ...(key ? { authorization: `Bearer ${key}` } : {}) } }, (res) => { res.resume(); res.on('end', () => done()); });
     req.on('timeout', () => { req.destroy(); done(); });
     req.on('error', () => done());
     req.end(body);

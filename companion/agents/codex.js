@@ -2,16 +2,27 @@ import fs from 'node:fs';
 import zlib from 'node:zlib';
 import path from 'node:path';
 import { readJson, exists, cleanTitle, onPath, editorExtensions, existing, uniqInstalls, walk, eachRecord, jwtClaims } from './util.js';
-import { makeFollower } from '../../collector/lines.js';
+import { eachPiece, lineAt } from '../../collector/lines.js';
+import { placedFollower } from '../places.js';
+import { makeActive } from '../active.js';
 
-const read = makeFollower(() => ({ meta: null, rows: [] }));
-const whole = (f, st) => {
+const start = () => ({ meta: null, metaAt: null, limit: null, active: makeActive() });
+const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+const windowOf = (w) => (w && typeof w === 'object' ? Object.fromEntries(['used_percent', 'window_minutes', 'resets_at', 'resets_in_seconds'].map((k) => [k, num(w[k])])) : null);
+const newest = (had, t, rl) => (had && had[0] > t ? had : [t, { primary: windowOf(rl?.primary), secondary: windowOf(rl?.secondary) }]);
+const metaOf = (p) => ({ cwd: p.cwd, repo: p.git?.repository_url || null, branch: p.git?.branch && p.git.branch !== 'HEAD' ? String(p.git.branch).slice(0, 100) : null, surface: p.originator || null, id: p.id || p.session_id || null, creator: p.creator_account_id || null, background: p.thread_source === 'guardian_review' });
+const read = placedFollower('codex', {
+  start,
+  pack: (s) => ({ metaAt: s.metaAt, limit: s.limit, active: s.active.steps() }),
+  open: (x, file) => ({ metaAt: x.metaAt, limit: x.limit ?? (x.limits || []).reduce((had, [t, rl]) => newest(had, t, rl), null), active: makeActive(x.active), meta: x.metaAt == null ? null : metaOf(JSON.parse(lineAt(file, x.metaAt)).payload || {}) }),
+});
+const whole = (f, st, take) => {
   const was = read.logs.get(f);
-  if (was && was.size === st.size && was.mtime === st.mtimeMs) return { s: was, text: '' };
-  const s = { ino: st.ino, offset: st.size, size: st.size, mtime: st.mtimeMs, meta: null, rows: [] };
+  if (was && was.size === st.size && was.mtime === st.mtimeMs) return { s: was };
+  const s = { ino: st.ino, offset: st.size, size: st.size, mtime: st.mtimeMs, ...start() };
   read.logs.set(f, s);
-  let text = ''; try { text = zlib.zstdDecompressSync(fs.readFileSync(f)).toString('utf8'); } catch {}
-  return { s, text };
+  try { eachPiece(zlib.zstdDecompressSync(fs.readFileSync(f)), (text, at) => take(text, s, at)); } catch {}
+  return { s };
 };
 
 const WORK = /^(team|business|self_serve_business|ent|enterprise|edu|education|hc)/;
@@ -64,38 +75,32 @@ export default {
     return { installs, homes, managed: exists('/etc/codex/managed_config.toml') || exists('/etc/codex/requirements.toml') };
   },
   context: () => ({ extraAccounts: [] }),
-  sessions(h, since) {
+  sessions(h, since, ctx) {
     const out = [], titles = codexTitles(h.dir);
     for (const f of walk(path.join(h.dir, 'sessions'), (n) => n.startsWith('rollout-') && (n.endsWith('.jsonl') || n.endsWith('.jsonl.zst')))) {
       let st; try { st = fs.statSync(f); } catch { continue; }
       if (st.mtimeMs < since) { read.logs.delete(f); continue; }
-      const s = { tool: 'codex', account: h.account, cwd: null, repo: null, branch: null, times: [], prompts: 0, surface: null, title: null, titleSource: null };
-      let events = 0, items = 0;
-      const { s: log, text } = f.endsWith('.zst') ? whole(f, st) : read.follow(f, st);
-      eachRecord(text, (r) => {
+      const s = { tool: 'codex', account: h.account, cwd: null, repo: null, branch: null, active: null, surface: null, title: null, titleSource: null };
+      const take = (text, log, from) => eachRecord(text, (r, at) => {
         const t = Date.parse(r.timestamp);
-        if (r.type === 'session_meta') { const p = r.payload || {}; log.meta = { cwd: p.cwd, repo: p.git?.repository_url || null, branch: p.git?.branch && p.git.branch !== 'HEAD' ? String(p.git.branch).slice(0, 100) : null, surface: p.originator || null, id: p.id || p.session_id || null, creator: p.creator_account_id || null, background: p.thread_source === 'guardian_review' }; }
+        if (r.type === 'session_meta') { log.meta = metaOf(r.payload || {}); log.metaAt = at(); }
         if (!t) return;
         const rl = r.type === 'event_msg' && r.payload?.type === 'token_count' ? r.payload.rate_limits || r.payload.info?.rate_limits : null;
-        log.rows.push([t, r.type === 'event_msg' && r.payload?.type === 'user_message',
-          rl || null, r.type === 'response_item' && r.payload?.type === 'message' && r.payload.role === 'user' && (r.payload.content || []).some((b) => b?.type === 'input_text' && !String(b.text).startsWith('<'))]);
-      });
+        log.active.add(t);
+        if (rl) log.limit = newest(log.limit, t, rl);
+      }, from);
+      const { s: log, more } = f.endsWith('.zst') ? whole(f, st, take) : read.read(f, st, take);
+      if (more) ctx.more = true;
       if (log.meta) {
         const m = log.meta;
         s.cwd = m.cwd; s.repo = m.repo; s.branch = m.branch; s.surface = m.surface; s.id = m.id;
         if (m.creator && m.creator !== h.account?.id) s.account = { kind: 'unknown', id: m.creator, plan: 'Another ChatGPT account', org: null };
       }
-      for (const [t, event, rl, item] of log.rows) {
-        if (t < since) continue;
-        s.times.push(t);
-        if (event) events++;
-        if (rl && (!s.plan || t >= s.plan.ts)) s.plan = codexPlan(rl, t, s.account?.id);
-        if (item) items++;
-      }
-      s.prompts = events || items;
+      s.active = log.active.since(since);
+      if (log.limit && log.limit[0] >= since) s.plan = codexPlan(log.limit[1], log.limit[0], s.account?.id);
       const name = s.id && titles.get(s.id);
       if (name) { s.title = name; s.titleSource = 'index'; }
-      if (s.cwd && s.times.length && !log.meta?.background) out.push(s);
+      if (s.cwd && s.active && !log.meta?.background) out.push(s);
     }
     return out;
   },

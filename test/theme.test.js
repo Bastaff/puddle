@@ -11,9 +11,9 @@ import { freePort } from './port.js';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('Puddle keeps the theme: round trip, local pages only, and /go hands it to the website', async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'joule-theme-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-theme-'));
   const port = await freePort();
-  const p = startPersonal({ home, port, site: { link: async (next) => ({ status: 200, data: { url: 'https://joule.example/auth?next=' + encodeURIComponent(next) } }), nav: async () => ({ data: { teams: [] } }) } });
+  const p = startPersonal({ home, port, site: { link: async (next) => ({ status: 200, data: { url: 'https://puddle.example/auth?next=' + encodeURIComponent(next) } }), nav: async () => ({ data: { teams: [] } }) } });
   await new Promise((r) => setTimeout(r, 200));
   const base = `http://127.0.0.1:${port}`, H = { 'content-type': 'application/json', 'x-puddle': '1' };
   try {

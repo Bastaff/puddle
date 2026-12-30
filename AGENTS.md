@@ -6,7 +6,7 @@ Puddle is a Mac app that counts how someone works with their coding agents (Clau
 ## Never
 
 - Store, log or send prompt or answer text, code, commands, file paths or file contents. Counts, lengths and timings
-  only, plus the few names `DATA.md` lists. Tool calls keep the tool's name, never its input or output (`TOOL_DETAIL_KEYS` in `collector/otlp.js`).
+  only, plus the few names `DATA.md` lists. Tool calls keep the tool's name, never its input or output (`ATTRS` in `collector/otlp.js`).
 - Add a field to anything that leaves the Mac without adding it to `DATA.md`. History uploads send only the fields in
   `SENT` (`companion/mirror.js`).
 - Load anything in a page from another site.
@@ -25,5 +25,5 @@ Puddle is a Mac app that counts how someone works with their coding agents (Clau
 ## Checking a change
 
 `npm run test:changed` runs the tests for what you changed; [docs/testing.md](docs/testing.md) says which checks each
-kind of change needs (a look-only change doesn't need the database tests). The full `npm test` is for releases. Then
+kind of change needs. The full `npm test` is for releases. Then
 `npm run dev:app` and look at it in Puddle Dev. Write code like the code around it.

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { byteAt } from '../../collector/lines.js';
 
 export const DAY = 86_400_000;
 export const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -28,6 +29,8 @@ export function walk(dir, test, out = [], depth = 0) {
   return out;
 }
 
-export function eachRecord(text, fn) {
-  for (const line of text.split('\n')) { if (!line) continue; let r; try { r = JSON.parse(line); } catch { continue; } if (fn(r) === false) return; }
+export function eachRecord(text, fn, from = 0) {
+  const bytes = byteAt(text, from);
+  let next = 0;
+  for (const line of text.split('\n')) { const at = next; next += line.length + 1; if (!line) continue; let r; try { r = JSON.parse(line); } catch { continue; } if (fn(r, () => bytes(at)) === false) return; }
 }

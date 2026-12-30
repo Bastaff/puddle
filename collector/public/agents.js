@@ -8,7 +8,7 @@
         { id: 'cli', label: 'terminal', kind: 'terminal', limits: 'statusline', titles: ['set', 'generated', 'statusline'] },
         { id: 'claude-vscode', label: 'VS Code', kind: 'editor', limits: 'none', titles: ['set', 'generated'],
           why: { limits: "VS Code doesn't report plan limits: they show when Claude is used in the terminal or the Claude app",
-            titles: 'VS Code names some conversations by their last prompt, which Puddle never sends' } },
+            titles: 'VS Code names some conversations by their last prompt' } },
         { id: 'claude-jetbrains', label: 'JetBrains', kind: 'editor', limits: 'statusline', titles: ['set', 'generated', 'statusline'] },
         { id: 'claude-desktop', label: 'Claude app', kind: 'app', limits: 'app', titles: ['set', 'app'] },
         ...['sdk-cli', 'sdk-ts', 'sdk-py'].map((id) => ({ id, label: 'scripts', kind: 'scripts', limits: 'none', titles: [],

@@ -1973,6 +1973,7 @@ name = "joule"
 version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "libc",
  "objc2",
  "objc2-app-kit",

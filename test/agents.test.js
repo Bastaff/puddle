@@ -81,7 +81,7 @@ test('every adapter has a fixture here and an entry in the catalogue, with every
 
 for (const a of ADAPTERS) {
   test(`${a.id}: sessions and plans in the shared shape, a title with its source, never a word anyone typed`, () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), `joule-agent-${a.id}-`));
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), `puddle-agent-${a.id}-`));
     try {
       const want = FIXTURES[a.id](home);
       const env = { PATH: '' };
@@ -91,7 +91,7 @@ for (const a of ADAPTERS) {
       const sessions = d.homes.flatMap((h) => a.sessions(h, NOW - 864e5, ctx, {}));
       for (const s of sessions) {
         assert.equal(s.tool, a.id);
-        assert.ok(s.id && s.cwd && s.times.length && Number.isInteger(s.prompts), 'id, cwd, times, prompts');
+        assert.ok(s.id && s.cwd && s.active.ms > 0 && s.active.last >= s.active.first, 'id, cwd, active time');
         assert.ok(s.surface && Agents.client(s.surface) && !Agents.client(s.surface).unknown, `the client ${s.surface} is in the catalogue`);
         assert.ok(s.title == null || ['set', 'app', 'generated', 'statusline', 'index'].includes(s.titleSource), 'a title says where it came from');
       }
@@ -113,7 +113,7 @@ for (const a of ADAPTERS) {
 }
 
 test('Claude Code: the status line\'s name titles a conversation that has none, after a name set by hand and Claude Code\'s own', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'joule-agent-line-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'puddle-agent-line-'));
   try {
     FIXTURES['claude-code'](home);
     const titles = new Map([['cc-2', 'Checkout flow'], ['cc-1', 'Ignored: Claude Code wrote one']]);

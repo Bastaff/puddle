@@ -1,4 +1,8 @@
 export const DAY = 86_400_000;
+export const SIDE = 'side';
+export const COVERED = 'covered_request';
+export const isSide = (e) => e.a.query_source === SIDE;
+export const notSide = (J, a = '') => `COALESCE(${J(`${a}attrs_json`, 'query_source')}, '') <> '${SIDE}'`;
 
 export function grouped(dims, measures, { max = [], min = [], first = [] } = {}) {
   return (events) => {

@@ -9,11 +9,11 @@ const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 
 const PLATFORM = {
   scripts: {
-    '/nav.js': 'the website asks its own server for the top bar menu; the app asks the helper (/api/site-nav in me.js)',
+    '/nav.js': 'the top bar menu on the website',
     '/me/me.js': 'the app page script: Share live, This Mac and the helper menu',
   },
   options: {
-    cards: 'bulk card endpoint only the website has; unused when card is set',
+    cards: 'website only',
   },
 };
 const OPEN_GAPS = {
@@ -67,10 +67,10 @@ test('the app\'s Me reads its data the same way as the website\'s person page', 
   const onlyApp = [...app].filter((k) => !site.has(k) && !known[k]);
   assert.deepEqual(onlySite, [], `options only the website passes: ${onlySite.join(', ')}`);
   assert.deepEqual(onlyApp, [], `options only the app passes: ${onlyApp.join(', ')}`);
-  assert.ok(app.has('card') && site.has('card'), 'both must read per card (/api/card/<name>), not the whole-page answer');
+  assert.ok(app.has('card') && site.has('card'), 'both read per card (/api/card/<name>)');
 });
 
-test('every allowed difference still exists, so the lists never go stale', () => {
+test('every allowed difference still exists', () => {
   const appS = new Set(scripts(read('companion/public/me/index.html'))), siteS = new Set(scripts(read('collector/public/person.html')));
   for (const s of Object.keys(PLATFORM.scripts)) assert.ok(appS.has(s) !== siteS.has(s), `${s} is listed as a platform difference but both pages now match on it: remove it from the list`);
   const appO = mountKeys(read('companion/public/me/me.js')), siteO = mountKeys(read('collector/public/person.html'));

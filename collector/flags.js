@@ -31,13 +31,12 @@ const cmpVersion = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 
 export function quietRule(promptTimes, tz, now) {
   if (promptTimes.length < 10) return null;
-  const days = [...new Set(promptTimes.map((t) => localDay(t, tz).day))].sort();
-  const today = localDay(now, tz);
-  const last = days[days.length - 1];
+  const today = localDay(now, tz), last = localDay(promptTimes.reduce((a, t) => Math.max(a, t)), tz).day;
   let gap = workdaysBetween(last, today.day);
   const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz || 'UTC', hour: 'numeric', hour12: false }).format(new Date(now)));
   if (WORKDAY(today.dow) && last !== today.day && hour >= 16) gap++;
   if (gap < 4) return null;
+  const days = [...new Set([...new Set(promptTimes)].map((t) => localDay(t, tz).day))].sort();
   const lastN = dayNum(last);
   const window = [];
   for (let d = lastN; window.length < 20 && d > lastN - 40; d--) if (WORKDAY(dowOf(d))) window.push(d);
@@ -156,6 +155,15 @@ export function versionRule(mine, newest, versionedPeople) {
   if (!a || !b || versionedPeople < 2 || cmpVersion(a, b) >= 0) return null;
   const behind = a[0] < b[0] || a[1] < b[1] || b[2] - a[2] >= 10;
   return behind ? { kind: 'version', level: 'info', text: `Uses an older Claude Code (${mine}); others are on ${newest}`, evidence: { mine, newest } } : null;
+}
+
+export const REPORT_DUE = 2 * 86400_000;
+export function reportRule(reported, promptTimes, now) {
+  if (reported === undefined) return null;
+  const since = promptTimes.reduce((a, t) => (t > (reported ?? 0) && t < a ? t : a), now);
+  if (now - since <= REPORT_DUE) return null;
+  const days = Math.floor((now - since) / 86400_000);
+  return { kind: 'report', level: 'info', text: 'Run puddle-report', evidence: { reported, since, days } };
 }
 
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);

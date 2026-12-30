@@ -171,7 +171,7 @@ export function makeSim(seed = 7, { days: HISTORY_DAYS = 35, people: PEOPLE = DE
       const read = Math.round(s.ctx);
       s.ctx += created + out;
       const ttft = between(rnd, 600, model === OPUS ? 2600 : 1400), dur = ttft + out * between(rnd, 9, 18);
-      const cost = estimateCost(model, { input_tokens: input, output_tokens: out, cache_read_input_tokens: read, cache_creation_input_tokens: created, cache_creation: { ephemeral_1h_input_tokens: created } });
+      const cost = estimateCost(model, { input_tokens: input, output_tokens: out, cache_read_input_tokens: read, cache_creation_input_tokens: created, cache_creation: { ephemeral_1h_input_tokens: created } }, t);
       t += dur;
       push(t, 'api_request', { request_id: uid('r'), model, input_tokens: input, output_tokens: out, cache_read_tokens: read, cache_creation_tokens: created,
         cost_usd: cost, duration_ms: Math.round(dur), ttft_ms: Math.round(ttft), effort: pick(rnd, p.effort), thinking_tokens: Math.round(out * between(rnd, 0.1, 0.5)), query_source: 'main', ...extra });
@@ -308,7 +308,7 @@ function tagSessions(db) {
   db.exec(`CREATE TABLE IF NOT EXISTS session_contexts (session_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, agent TEXT, repo TEXT, folder TEXT, source TEXT, ts INTEGER NOT NULL, title TEXT, branch TEXT)`);
   if (!db.prepare(`PRAGMA table_info(session_contexts)`).all().some((c) => c.name === 'branch')) db.exec(`ALTER TABLE session_contexts ADD COLUMN branch TEXT`);
   const fresh = db.prepare(`SELECT s.session_id, s.user_key, s.first_seen FROM sessions s LEFT JOIN session_contexts sc ON sc.session_id = s.session_id WHERE sc.session_id IS NULL`).all();
-  const ins = db.prepare(`INSERT OR IGNORE INTO session_contexts (session_id, account_id, agent, repo, folder, source, ts, title, branch) VALUES (?, 'demo', 'claude-code', ?, ?, 'demo', ?, ?, ?)`);
+  const ins = db.prepare(`INSERT OR IGNORE INTO session_contexts (session_id, account_id, agent, repo, folder, source, ts, title, branch) VALUES (?, ?, 'claude-code', ?, ?, 'demo', ?, ?, ?)`);
   for (const r of fresh) {
     const who = DEMO_TEAM.find((p) => p.key === r.user_key), h = hashOf(r.session_id);
     const w = Object.entries(who?.projects || { [REPOS[h % REPOS.length].split('/').pop()]: 1 }), tot = w.reduce((a, [, v]) => a + v, 0);
@@ -316,7 +316,7 @@ function tagSessions(db) {
     for (const [k, v] of w) { if ((x -= v) < 0) { name = k; break; } }
     if (name === 'docs-site' && Number(r.first_seen) < Date.now() - 4 * 864e5) name = w.find(([k]) => k !== 'docs-site')?.[0] || 'checkout-web';
     const repo = `github.com/demo-team/${name}`;
-    ins.run(r.session_id, repo, repo.split('/').pop(), Number(r.first_seen) || Date.now(), TITLES[h % TITLES.length], BRANCHES[(h >>> 4) % BRANCHES.length]);
+    ins.run(r.session_id, r.user_key ?? 'demo', repo, repo.split('/').pop(), Number(r.first_seen) || Date.now(), TITLES[h % TITLES.length], BRANCHES[(h >>> 4) % BRANCHES.length]);
   }
 }
 
@@ -356,6 +356,8 @@ export async function buildDemoFile(file, { keys, days, seed = 7, at = Date.now(
   store.close();
   return ev.length;
 }
+
+export const demoSetup = (now = Date.now()) => ({ byUser: new Map([['demo-mei', { report: { reported: now - 6 * DAY } }]]) });
 
 export function makeDemo(file, { notify = () => {}, log = () => {}, seed = 7, now = () => Date.now(), firstDays = 9, people = DEMO_TEAM, days = 95, label = 'demo team', background = false } = {}) {
   let store = null, q = null, sim = null, timer = null, stopAt = 0, seenAt = 0, made = 0, cutAt = 0, older = null, building = null, keeper = null, keeping = Promise.resolve();
@@ -431,7 +433,7 @@ export function makeDemo(file, { notify = () => {}, log = () => {}, seed = 7, no
   }
   return {
     queries(from) { ensure(); if (older && from != null && from < cutAt) older(); return q; },
-    async card(name, args) { ensure(); if (!keeper) return { building: true }; await keeping; return readCard(store.sql, name, { now: Date.now(), ...args }); },
+    async card(name, args) { ensure(); if (!keeper) return { building: true }; await keeping; return readCard(store.sql, name, { now: Date.now(), ...(name === 'flags' ? { setup: demoSetup() } : {}), ...args }); },
     keepAlive() {
       ensure();
       stopAt = Date.now() + 90_000;

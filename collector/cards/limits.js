@@ -3,6 +3,7 @@ import { planLabel } from '../agents.js';
 
 export default {
   name: 'limits',
+  uses: [],
   reader: true,
   async read(S, q) {
     const now = q.now ?? Date.now();

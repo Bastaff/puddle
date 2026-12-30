@@ -16,6 +16,7 @@ const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const { IC: FLAG_IC, LABEL: FLAG_LABEL, sev, plans: planList, order } = globalThis.PuddleLook;
 
+const toolsOf = (p, data) => (p.toolStats || data?.tools || []).filter((t) => t.calls).sort((a, b) => b.calls - a.calls);
 const flagsOf = (P) => order(P?.flags || []);
 const evidence = (x) => {
   const e = x.evidence || {}, pc = (a, b) => `${Math.round((a / Math.max(1, b)) * 100)}%`;
@@ -44,17 +45,17 @@ export const SOLO = {
       const { since, kind } = globalThis.TeamCards.presence(p), T = globalThis.TeamCards.todayParts(p, kind === 'work' || kind === 'online');
       return `<section class="card so-today" data-sz="${size}" data-learn="pv:today"><h2 class="sr-only">Today</h2><div class="ppv"><div class="pv-pad">${T.big}</div>${T.day}</div></section>`;
     },
-    draw(card, { p }, { hover, rows }) {
+    draw(card, { p }, { hover }) {
       if (!hover) return;
       const t = p.today || {}, by = t.youByHour || [], typ = t.typicalYou || [], nowH = new Date().getHours();
       const pad = (h) => String(h).padStart(2, '0');
       for (const i of card.querySelectorAll('.pv-bars i')) {
         const h = +i.dataset.h;
-        hover(i, () => `<b>${pad(h)}:00–${pad((h + 1) % 24)}:00</b>` + rows([['Today', h > nowH ? 'later today' : `${hm(by[h] || 0)} h`, 'var(--you)'], ['Usual day', `${hm(typ[h] || 0)} h`]]));
+        hover(i, () => K.tip(`${pad(h)}:00–${pad((h + 1) % 24)}:00`, [h <= nowH && ['Today', `${hm(by[h] || 0)} h`, 'var(--you)'], ['Usual day', `${hm(typ[h] || 0)} h`, 'var(--ghost)']]));
       }
       const now = card.querySelector('.pv-day em');
       if (now) hover(now, () => { const { kind } = globalThis.TeamCards.presence(p), since = p.now?.lastTs ? Date.now() - p.now.lastTs : Infinity, seen = p.now?.everTs || p.lastActive;
-        return `<b>${kind === 'work' ? 'Working now' : kind !== 'off' ? `Idle for ${ago(since)}` : seen ? `Last active ${ago(Date.now() - seen)} ago` : 'No activity yet'}</b>`; });
+        return K.tip('', [[kind === 'work' ? 'Working now' : kind !== 'off' ? `Idle for ${ago(since)}` : seen ? `Last active ${ago(Date.now() - seen)} ago` : 'No activity yet', '']]); });
     },
   },
   limits: {
@@ -67,12 +68,12 @@ export const SOLO = {
       }).filter((c) => c[4] != null).map((c) => { c[4] = Math.round(c[4]); return c; });
       if (!cols.length) return K.none('limits', 'Limits', '', '—', '', size);
       const longs = cols.filter((c) => c[6] === 'long'), hi = [...(longs.length ? longs : cols)].sort((x, y) => y[4] - x[4])[0];
-      const body = `<div class="so-lc">${cols.map(([id, name, l, w, v, r, kind]) => `<span class="so-lcol ${kind}${v >= 95 ? ' bad' : v >= 80 ? ' warn' : ''}" tabindex="0" data-tip="${esc(`${name} · ${w}`)}" data-v="${v}" data-r="${r || ''}" style="--c:${globalThis.PuddleAgents?.color(id) || sev(v)}"><b>${v}%</b><span class="so-lf"><i style="height:${Math.max(3, Math.min(100, v))}%"></i></span><small>${globalThis.PuddleAgents?.mark(id, 12) || ''}${l}</small></span>`).join('')}</div>`;
+      const body = `<div class="so-lc">${cols.map(([id, name, l, , v, r, kind]) => `<span class="so-lcol ${kind}${v >= 95 ? ' bad' : v >= 80 ? ' warn' : ''}" tabindex="0" data-tip="${esc(name)}" data-r="${r || ''}" style="--c:${globalThis.PuddleAgents?.color(id) || sev(v)}"><b>${v}%</b><span class="so-lf"><i style="height:${Math.max(3, Math.min(100, v))}%"></i></span><small>${globalThis.PuddleAgents?.mark(id, 12) || ''}${l}</small></span>`).join('')}</div>`;
       return K.shell('limits', 'Limits', '', `<span class="so-lm" title="${esc(hi[1])}">${globalThis.PuddleAgents?.mark(hi[0], 24) || ''}</span>${hi[4]}%`, '', body, '', size);
     },
-    draw(card, ctx, { hover, rows }) {
+    draw(card, ctx, { hover }) {
       if (!hover) return;
-      for (const c of card.querySelectorAll('.so-lcol')) hover(c, () => `<b>${esc(c.dataset.tip)}</b>` + rows([['Used', `${c.dataset.v}%`, sev(+c.dataset.v)], ['Left', `${Math.max(0, 100 - c.dataset.v)}%`], ...(c.dataset.r ? [['Resets', esc(at(+c.dataset.r))]] : [])]));
+      for (const c of card.querySelectorAll('.so-lcol')) hover(c, () => (c.dataset.r ? K.tip(c.dataset.tip, [['Resets', esc(at(+c.dataset.r))]]) : K.tip('', [[c.dataset.tip, '']])));
     },
   },
   flags: {
@@ -90,11 +91,11 @@ export const SOLO = {
       }).join('');
       return `<section class="card issues so-issues" data-sz="${size}" data-learn="pv:flags"><h2 class="sr-only">Needs a look</h2><p class="cr-big at-big">${globalThis.PuddleLook.head(open.length, warn, f.length)}</p><ul class="attention so-list">${items}</ul></section>`;
     },
-    draw(card, ctx, { hover, rows }) {
+    draw(card, ctx, { hover }) {
       const l = card.querySelector('.so-list');
       if (l) { const m = () => { l.classList.toggle('can', l.scrollHeight > l.clientHeight + 1); l.classList.toggle('more', l.scrollTop + l.clientHeight < l.scrollHeight - 2); }; m(); l.addEventListener('scroll', m, { passive: true }); K.keep(l, m); }
       const f = flagsOf(ctx.p);
-      if (hover) for (const li of card.querySelectorAll('.so-at')) { const x = f.find((y) => y.kind === li.dataset.k); if (x) hover(li.querySelector('.so-att'), () => `<b>${esc(FLAG_LABEL[x.kind] || x.kind)}</b><div>${esc(x.text)}</div>`); }
+      if (hover && card.dataset.sz === 's') for (const li of card.querySelectorAll('.so-at')) { const x = f.find((y) => y.kind === li.dataset.k); if (x) hover(li.querySelector('.so-att'), () => globalThis.TeamCards.flagTip(x)); }
       for (const li of card.querySelectorAll('.so-at')) for (const b of li.querySelectorAll('.att-fb button')) b.onclick = async (e) => {
         e.stopPropagation();
         const x = f.find((y) => y.kind === li.dataset.k);
@@ -117,22 +118,25 @@ export const SOLO = {
     },
   },
   steps: {
-    html({ data, p, period, size }) {
-      const mix = p.mix || {}, tot = Object.values(mix).reduce((a, b) => a + (b || 0), 0);
+    html(ctx) {
+      const { data, p, period, size } = ctx, A = globalThis.TeamCards.all, mix = p.mix || {}, tot = Object.values(mix).reduce((a, b) => a + (b || 0), 0);
       if (!tot) return K.none('steps', 'Agent steps', period, '—', '', size);
       const seg = `<em class="tw-seg">${Object.keys(CAT).filter((k) => mix[k]).map((k) => `<i style="flex:${mix[k]};background:${CAT[k].c}" data-k="${k}">${mix[k] / tot >= 0.12 ? `<span data-n="${CAT[k].short.length}">${CAT[k].short}</span>` : ''}</i>`).join('')}</em>`;
-      const tools = (data.tools || []).filter((t) => t.calls).slice(0, 2).map((t) => { const r = (t.failures || 0) / t.calls;
-        return row(esc(toolName(t.tool)), track((t.calls / tot) * 100, CAT[kindOf(t.tool)].c), `${nf(t.calls)}${muted(`· ${Math.round(r * 100)}% fail`)}`); }).join('');
-      return K.shell('steps', '', '', `${nf(tot)}<span class="pl-u">agent steps</span>${size === 's' ? '' : `<span class="cr-per">${K.perH(period)}</span>`}`, '', `<div class="tw-rows">${row('Kind', seg, '')}${tools}</div>`, '', size);
+      const list = toolsOf(p, data), failed = (t) => `${Math.round(((t.failures ?? t.fails ?? 0) / t.calls) * 100)}% fail`, [on, rest] = A.cut(list, 2), per = `<span class="cr-per">${K.perH(period)}</span>`, big = `${nf(tot)}<span class="pl-u">agent steps</span>`;
+      if (A.is(ctx, 'steps')) return A.of('steps', `${big}${per}`, list.map((t) => A.row({ n: esc(toolName(t.tool)), s: failed(t), v: nf(t.calls), w: t.calls / list[0].calls, c: CAT[kindOf(t.tool)].c })).join(''));
+      const tools = on.map((t) => row(esc(toolName(t.tool)), track((t.calls / tot) * 100, CAT[kindOf(t.tool)].c), `${nf(t.calls)}${muted(`· ${failed(t)}`)}`)).join('');
+      return K.shell('steps', '', '', `${big}${size === 's' ? '' : per}`, '', `<div class="tw-rows">${row('Kind', seg, '')}${tools}${rest.length ? A.more(rest.length) : ''}</div>`, '', size);
     },
-    draw(card, { p, data }, { hover, rows }) {
+    draw(card, ctx, { hover }) {
+      const { p, data } = ctx, { cues, cut, restRow } = globalThis.TeamCards.all;
+      cues(card, ctx, 'steps');
       if (!hover) return;
       const mix = p.mix || {}, tot = Math.max(1, Object.values(mix).reduce((a, b) => a + (b || 0), 0));
       const by = (k) => {
-        const l = (p.toolStats || data?.tools || []).filter((t) => t.calls && kindOf(t.tool) === k).sort((a, b) => b.calls - a.calls).slice(0, 3), rest = (mix[k] || 0) - l.reduce((a, t) => a + t.calls, 0);
-        return [...l.map((t) => [esc(toolName(t.tool)), nf(t.calls)]), ...(l.length && rest > 0 ? [['Other', nf(rest)]] : [])];
+        const [l, rest] = cut(toolsOf(p, data).filter((t) => kindOf(t.tool) === k), 3), left = rest.reduce((a, t) => a + t.calls, 0), m = Math.max(1, l[0]?.calls || 0);
+        return l.length > 1 ? [...l.map((t) => ({ c: CAT[k].c, w: t.calls / m, n: esc(toolName(t.tool)), v: nf(t.calls) })), ...restRow(rest, left / m, nf(left))] : [];
       };
-      for (const i of card.querySelectorAll('.tw-seg i[data-k]')) { const k = i.dataset.k; hover(i, () => `<b>${esc(CAT[k].label)}</b>` + rows([['Share', `${Math.round((mix[k] / tot) * 100)}% of steps`, CAT[k].c], ['Steps', nf(mix[k])], ...by(k)])); }
+      for (const i of card.querySelectorAll('.tw-seg i[data-k]')) { const k = i.dataset.k; hover(i, () => globalThis.TeamCards.ptt(esc(CAT[k].label), `${Math.round((mix[k] / tot) * 100)}%`, `<i style="background:${CAT[k].c}"></i>${nf(mix[k])} steps`, by(k))); }
     },
   },
   friction: {

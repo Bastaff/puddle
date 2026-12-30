@@ -1,16 +1,13 @@
-# dependencies and builds
 node_modules/
 companion-app/target/
 companion-app/gen/
 dist/
 
-# local data: usage databases and demo data never belong in the repo
 .dev-data/
 *.db
 *.db-shm
 *.db-wal
 
-# secrets and per-machine config
 .env
 .env.*
 !.env.example
@@ -19,12 +16,10 @@ dist/
 *.p12
 *.key
 
-# OS / editor
 .DS_Store
 !**/*.local.env.example
 companion-app/binaries/
 
-# written at build time by scripts/stamp-version.mjs
 companion/VERSION
 companion/BUILD
 companion/BUILT
@@ -33,5 +28,4 @@ companion-app/target-dev/
 companion/SERVICE
 assets/logo/Logo - *
 
-# Python bytecode
 __pycache__/

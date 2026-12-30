@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { scrubPayload, scrubMetrics } from '../collector/otlp.js';
 
 export function ingestKey(dir) {
   const f = path.join(dir, 'ingest-key');
@@ -26,10 +27,10 @@ export function makeForwarder({ send, log = () => {}, onError = () => {}, maxByt
       let backoff = 1000;
       while (queue.length && !closed) {
         const item = queue[0];
-        let plain = item.body;
-        if (item.encoding === 'gzip') { try { plain = zlib.gunzipSync(item.body, { maxOutputLength: 64 * 1024 * 1024 }); } catch { plain = null; } }
-        if (!plain) { queue.shift(); bytes -= item.body.length; dropped++; onError('forward'); continue; }
-        const r = await send(item.path, item.body, { encoding: item.encoding, type: item.type, plain }).catch((e) => ({ status: 0, error: e.cause?.code || e.name }));
+        let body = item.body;
+        if (item.encoding === 'gzip') { try { body = zlib.gzipSync(item.body); } catch { body = null; } }
+        if (!body) { queue.shift(); bytes -= item.body.length; dropped++; onError('forward'); continue; }
+        const r = await send(item.path, body, { encoding: item.encoding, type: 'application/json', plain: item.body }).catch((e) => ({ status: 0, error: e.cause?.code || e.name }));
         if (r.status >= 200 && r.status < 300) { queue.shift(); bytes -= item.body.length; sent++; backoff = 1000; continue; }
         if (r.status === 401 || (r.status >= 400 && r.status < 500 && r.status !== 429 && r.status !== 408)) {
           queue.shift(); bytes -= item.body.length; dropped++; onError('forward'); log(`forward: dropped a batch (${r.status})`); continue;
@@ -40,9 +41,15 @@ export function makeForwarder({ send, log = () => {}, onError = () => {}, maxByt
     } finally { running = false; }
   }
   return {
-    take(p, body, { encoding = null, type = 'application/json' } = {}) {
-      if (closed || !body?.length) return;
-      queue.push({ path: p, body, encoding, type, tries: 0, at: now() }); bytes += body.length;
+    take(p, raw, { encoding = null } = {}) {
+      if (closed || !raw?.length) return;
+      let body = null;
+      try {
+        const plain = encoding === 'gzip' ? zlib.gunzipSync(raw, { maxOutputLength: 64 * 1024 * 1024 }) : raw, data = JSON.parse(plain);
+        if (data && typeof data === 'object') body = Buffer.from(JSON.stringify(p === '/v1/metrics' ? scrubMetrics(data) : scrubPayload(data)));
+      } catch {}
+      if (!body) { dropped++; onError('forward'); return; }
+      queue.push({ path: p, body, encoding, tries: 0, at: now() }); bytes += body.length;
       while (bytes > maxBytes && queue.length > 1) { const old = queue.shift(); bytes -= old.body.length; dropped++; onError('forward'); }
       pump();
     },

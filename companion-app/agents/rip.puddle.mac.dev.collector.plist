@@ -9,6 +9,6 @@
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>AssociatedBundleIdentifiers</key><array><string>rip.puddle.mac.dev</string></array>
   <key>ThrottleInterval</key><integer>10</integer>
-  <key>ProcessType</key><string>Background</string>
+  <key>ProcessType</key><string>Standard</string>
 </dict>
 </plist>

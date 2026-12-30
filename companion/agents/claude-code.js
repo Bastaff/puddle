@@ -1,9 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { DAY, readJson, exists, lsDir, cleanTitle, onPath, editorExtensions, existing, uniqInstalls, walk, eachRecord } from './util.js';
-import { makeFollower } from '../../collector/lines.js';
+import { lineAt } from '../../collector/lines.js';
+import { placedFollower } from '../places.js';
+import { fileMemory } from '../../collector/file-memory.js';
+import { makeActive } from '../active.js';
 
-const read = makeFollower(() => ({ title: null, aiTitle: null, branch: null, rows: [] }));
+const SAID = { title: (r) => cleanTitle(r.customTitle), aiTitle: (r) => cleanTitle(r.aiTitle), branch: (r) => String(r.gitBranch).slice(0, 100), cwd: (r) => r.cwd, ownCwd: (r) => r.cwd };
+const read = placedFollower('claude', {
+  start: () => ({ title: null, aiTitle: null, branch: null, active: makeActive(), entries: [], cwd: null, ownCwd: null, said: {} }),
+  pack: (s) => ({ said: s.said, entries: s.entries, active: s.active.steps() }),
+  open: (x, file) => ({ said: x.said, entries: x.entries, active: makeActive(x.active), ...Object.fromEntries(Object.entries(x.said).map(([k, at]) => [k, SAID[k](JSON.parse(lineAt(file, at)))])) }),
+});
+const appFile = fileMemory();
 
 const WORK = /^claude_(team|enterprise)/;
 const PLAN_NAMES = { claude_team: 'Team', claude_enterprise: 'Enterprise', claude_max: 'Max', claude_pro: 'Pro' };
@@ -26,17 +36,32 @@ export function desktopAppDir(home, platform = process.platform, env = process.e
 }
 function desktopOrgs(home, env) {
   const root = path.join(desktopAppDir(home, process.platform, env), 'claude-code-sessions');
-  const orgs = [], bySession = new Map(), titles = new Map();
+  const orgs = [], bySession = new Map(), titles = new Map(), opened = new Map();
   for (const acct of lsDir(root).filter((e) => e.isDirectory())) {
     for (const org of lsDir(path.join(root, acct.name)).filter((e) => e.isDirectory())) {
       orgs.push(org.name);
       for (const f of lsDir(path.join(root, acct.name, org.name)).filter((e) => e.name.startsWith('local_') && e.name.endsWith('.json'))) {
-        const rec = readJson(path.join(root, acct.name, org.name, f.name));
-        if (rec?.cliSessionId) { bySession.set(rec.cliSessionId, org.name); if (rec.title) titles.set(rec.cliSessionId, cleanTitle(rec.title)); }
+        let rec = null; try { rec = appFile(path.join(root, acct.name, org.name, f.name), JSON.parse); } catch {}
+        if (rec?.cliSessionId) { bySession.set(rec.cliSessionId, org.name); if (rec.title) titles.set(rec.cliSessionId, cleanTitle(rec.title)); if (rec.originCwd) opened.set(rec.cliSessionId, String(rec.originCwd)); }
       }
     }
   }
-  return { orgs: [...new Set(orgs)], bySession, titles };
+  return { orgs: [...new Set(orgs)], bySession, titles, opened };
+}
+
+const slug = (cwd) => cwd.replace(/[^A-Za-z0-9]/g, '-');
+const mains = new Map();
+function mainFolder(cwd) {
+  if (mains.has(cwd)) return mains.get(cwd);
+  const cut = cwd.split(/[\\/]\.claude[\\/]worktrees[\\/]/)[0];
+  if (!exists(cwd)) return cut;
+  let main = cut;
+  try {
+    const own = execFileSync('git', ['-C', cwd, 'rev-parse', '--absolute-git-dir'], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    main = own.match(/^(.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/)?.[1] || cut;
+  } catch (e) { if (e.status == null) return cut; }
+  mains.set(cwd, main);
+  return main;
 }
 
 export const claudeHistoryFile = (home) => path.join(home, 'Library', 'Application Support', 'Claude', 'plan-usage-history.json');
@@ -51,8 +76,6 @@ export function claudePlans(home, now = Date.now()) {
   }
   return [...newest.values()].filter((r) => r.five_pct != null || r.week_pct != null);
 }
-
-const isPrompt = (r) => r.type === 'user' && !r.isMeta && !r.isSidechain && (typeof r.message?.content === 'string' ? !r.message.content.startsWith('<') : Array.isArray(r.message?.content) && r.message.content.some((b) => b?.type === 'text') && !r.message.content.some((b) => b?.type === 'tool_result'));
 
 export default {
   id: 'claude-code',
@@ -88,34 +111,36 @@ export default {
       let st; try { st = fs.statSync(f); } catch { continue; }
       if (st.mtimeMs < since) { read.logs.delete(f); continue; }
       const org = desktop.bySession.get(path.basename(f, '.jsonl'));
-      const s = { id: path.basename(f, '.jsonl'), tool: 'claude-code', account: org ? accountFor(org) : h.account, cwd: null, times: [], prompts: 0, surface: null, title: null, titleSource: null, branch: null };
-      const cwds = new Map();
-      const { s: log, text } = read.follow(f, st);
-      eachRecord(text, (r) => {
-        if (r.gitBranch && r.gitBranch !== 'HEAD') log.branch = String(r.gitBranch).slice(0, 100);
-        if (r.type === 'custom-title' && r.customTitle) { log.title = cleanTitle(r.customTitle); return; }
-        if (r.type === 'ai-title' && r.aiTitle) { log.aiTitle = cleanTitle(r.aiTitle); return; }
+      const s = { id: path.basename(f, '.jsonl'), tool: 'claude-code', account: org ? accountFor(org) : h.account, cwd: null, active: null, surface: null, title: null, titleSource: null, branch: null };
+      const dir = path.basename(path.dirname(f));
+      const { s: log, more } = read.read(f, st, (text, log, from) => eachRecord(text, (r, at) => {
+        const say = (k) => { const v = SAID[k](r); if (log[k] !== v) { log[k] = v; log.said[k] = at(); } };
+        if (r.gitBranch && r.gitBranch !== 'HEAD') say('branch');
+        if (r.type === 'custom-title' && r.customTitle) { say('title'); return; }
+        if (r.type === 'ai-title' && r.aiTitle) { say('aiTitle'); return; }
         const t = Date.parse(r.timestamp);
         if (!t) return;
-        const turn = r.type === 'user' || r.type === 'assistant';
-        log.rows.push([t, turn && r.cwd ? r.cwd : null, r.entrypoint || null, turn, isPrompt(r)]);
-      });
+        const e = log.entries.at(-1);
+        if (r.entrypoint && e?.entry === r.entrypoint) e.last = Math.max(e.last, t); else if (r.entrypoint) log.entries.push({ entry: r.entrypoint, last: t });
+        if (r.type !== 'user' && r.type !== 'assistant') return;
+        log.active.add(t);
+        if (!r.cwd) return;
+        if (log.cwd == null) say('cwd');
+        if (!log.ownCwd && slug(r.cwd) === dir) say('ownCwd');
+      }, from));
+      if (more) ctx.more = true;
       s.title = log.title; s.branch = log.branch;
       const aiTitle = log.aiTitle;
-      for (const [t, cwd, entry, turn, prompt] of log.rows) {
-        if (t < since) continue;
-        if (cwd) cwds.set(cwd, (cwds.get(cwd) || 0) + 1);
-        if (entry && !s.surface) s.surface = entry;
-        if (turn) s.times.push(t);
-        if (prompt) s.prompts++;
-      }
-      s.cwd = [...cwds].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+      s.surface = log.entries.find((e) => e.last >= since)?.entry || null;
+      s.active = log.active.since(since);
+      const opened = desktop.opened?.get(s.id) || log.ownCwd || log.cwd;
+      s.cwd = opened ? mainFolder(opened) : null;
       const app = desktop.titles?.get(s.id), line = titles?.get(s.id);
       if (s.title) s.titleSource = 'set';
       else if (app) { s.title = app; s.titleSource = 'app'; }
       else if (aiTitle) { s.title = aiTitle; s.titleSource = 'generated'; }
       else if (line) { s.title = line; s.titleSource = 'statusline'; }
-      if (s.cwd && s.times.length) out.push(s);
+      if (s.cwd && s.active) out.push(s);
     }
     return out;
   },

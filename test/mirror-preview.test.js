@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { toOtlp, startMirror, goneItem, PREVIEW, PREVIEW_CARDS } from '../companion/mirror.js';
+import { toOtlp, startMirror, goneItem, PREVIEW, PREVIEW_CARDS, PREVIEW_COLS } from '../companion/mirror.js';
 import { parseLogs } from '../collector/otlp.js';
 import { openDb } from '../collector/db.js';
 import { CARDS, tableOf } from '../collector/cards/index.js';
 import { makeCardKeeper } from '../collector/cards/mac.js';
+import { RULES } from '../collector/db.js';
 import { H, turns } from './work-turns.js';
 
 const sha1 = (s) => createHash('sha1').update(s).digest('hex');
@@ -151,7 +152,7 @@ test('a preview that fails is tried on three rounds, then again an hour later; t
     const calls = [];
     const cloud = { connected: () => true, email: () => 'a@b.test',
       preview: async () => { calls.push('preview'); return { status: 500, data: {} }; },
-      ingest: async (body) => { calls.push(`ingest:${nrows(body)}`); return { status: 200 }; } };
+      ingest: async (body) => { calls.push(`ingest:${nrows(body)}`); return { status: 200, data: { rules: RULES } }; } };
     const m = startMirror({ dir: m0.dir, cloud, every: 3_600_000 });
     for (let i = 0; i < 5; i++) { if (i === 2) m0.store.insertEvents(turns('s2', Date.now() - H, 1)); await m.tick(); }
     assert.deepEqual(calls, ['preview', 'ingest:6', 'preview', 'preview', 'ingest:3'], calls.join(','));
@@ -301,7 +302,7 @@ test('rows removed on the Mac are sent as removals in batches after the other up
     const calls = [];
     let busy = 1, missing = false;
     const cloud = { connected: () => true, email: () => 'a@b.test',
-      ingest: async (body) => { calls.push(`ingest:${nrows(body)}`); return { status: 200 }; },
+      ingest: async (body) => { calls.push(`ingest:${nrows(body)}`); return { status: 200, data: { rules: RULES } }; },
       forget: async (body) => {
         if (missing) { calls.push('forget:404'); return { status: 404, data: {} }; }
         if (busy-- > 0) { calls.push(`forget:429:${body.gone.length}`); return { status: 429, data: { pace: 100 } }; }
@@ -328,4 +329,44 @@ test('rows removed on the Mac are sent as removals in batches after the other up
     assert.equal(state().gone, 251);
     m.stop();
   } finally { Date.now = realNow; m0.done(); }
+});
+
+const CARD_COLS = {
+  tokens: 'org calls t_fresh t_read t_write t_output t_thinking c_fresh c_read c_write c_output',
+  totals: 'org prompts requests main_requests tokens cost cache_read input_all tools tool_fail api_errors plen_sum plen_n asks rejects blocked decisions skills subagents web edits mentions mcp compactions last_active',
+  models: 'org model effort agent calls tokens', features: 'org kind label agent n', clients: 'org prompts',
+  presence: 'org agent last_ts last_name tool_ts tool_name prompt_ts ever_ts',
+  tools: 'org tool_name calls fails asks ask_rejects accepted rejected last_fail last_ask last_rej', errors: 'org kind label n errs last_ts last_err', context: 'org model used win',
+  prompts: 'prompt_id org ts up steps fails cost wall agent_cost agents main_read main_calls len mode images command src interrupted queued wall_b len_b gap_b streak streak_tool', lines: 'org added removed',
+};
+const STAY = { user_key: PREVIEW.concat(PREVIEW_CARDS), last_id: [tableOf(CARDS.find((c) => c.name === 'presence'))], tool_id: [tableOf(CARDS.find((c) => c.name === 'presence'))] };
+
+test('every column of a table the preview reads is on its list or known to stay: a new one goes in DATA.md first', async () => {
+  const m0 = mac('mirror-cols-');
+  try {
+    await makeCardKeeper(m0.store.db).catchUp();
+    for (const c of CARDS) assert.deepEqual(PREVIEW_COLS[tableOf(c)], ['session_id', 'bucket', ...(CARD_COLS[c.name] || '').split(' ')], c.name);
+    assert.deepEqual(Object.keys(PREVIEW_COLS), [...PREVIEW, ...PREVIEW_CARDS]);
+    for (const [t, sent] of Object.entries(PREVIEW_COLS)) {
+      const cols = m0.store.db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+      assert.ok(cols.length, t);
+      assert.deepEqual(cols.filter((c) => !STAY[c]?.includes(t)).sort(), [...sent].sort(), t);
+    }
+  } finally { m0.done(); }
+});
+
+test('a column that is not on the list and a text longer than any real value stay on the Mac', async () => {
+  const m0 = mac('mirror-extra-');
+  try {
+    m0.store.insertEvents(turns('s1', Date.now() - 5 * H, 2));
+    m0.store.db.exec(`ALTER TABLE event_rollup ADD COLUMN note TEXT; UPDATE event_rollup SET note = 'secret', label = '${'x'.repeat(161)}'`);
+    const tables = [], cloud = { connected: () => true, email: () => 'a@b.test', ingest: async () => ({ status: 200 }), preview: async (body) => { tables.push(body.tables); return { status: 200, data: { kept: 1 } }; } };
+    const m = startMirror({ dir: m0.dir, cloud, every: 3_600_000 });
+    await m.tick();
+    m.stop();
+    const got = tables.map((t) => t.event_rollup).filter(Boolean);
+    assert.ok(got.length && got.every((t) => t.rows.length));
+    for (const t of got) { assert.deepEqual(t.cols, PREVIEW_COLS.event_rollup); assert.ok(t.rows.every((r) => r[t.cols.indexOf('label')] === null)); }
+    assert.doesNotMatch(JSON.stringify(tables), /secret|xxx/);
+  } finally { m0.done(); }
 });

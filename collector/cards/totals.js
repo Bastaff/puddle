@@ -1,11 +1,17 @@
-import { grouped, num, dayExpr, people } from './count.js';
+import { grouped, num, people, isSide } from './count.js';
+import { ask } from './ask.js';
+import { asked } from './prompts.js';
 
 const EDIT = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']), WEB = new Set(['WebFetch', 'WebSearch']);
 const M = ['prompts', 'requests', 'main_requests', 'tokens', 'cost', 'cache_read', 'input_all', 'tools', 'tool_fail', 'api_errors', 'plen_sum', 'plen_n',
   'asks', 'rejects', 'blocked', 'decisions', 'skills', 'subagents', 'web', 'edits', 'mentions', 'mcp', 'compactions'];
 
+export const SUMS = { from: 'totals', sum: Object.fromEntries(M.map((k) => [k, k])), exact: ['cost'], max: { last_active: 'last_active' }, set: { sessions: ['c.session_id', 'prompts > 0'] }, day: { active_days: 'prompts > 0' } };
+export const ASKED = { from: 'prompts', where: `up > 0 AND ${asked('c.')}`, sum: { n: '1', len: 'len', len_n: 'CASE WHEN len IS NOT NULL THEN 1 ELSE 0 END' } };
+
 export default {
   name: 'totals',
+  uses: ['totals', 'prompts'],
   version: 2,
   consumes: ['user_prompt', 'api_request', 'tool_result', 'tool_decision', 'api_error', 'skill_activated', 'subagent_completed', 'at_mention', 'compaction'],
   columns: { org: 'TEXT', ...Object.fromEntries(M.map((k) => [k, 'REAL'])), last_active: 'BIG' },
@@ -14,8 +20,8 @@ export default {
     const o = {};
     if (n === 'user_prompt') { o.prompts = 1; if (e.prompt_length != null) { o.plen_sum = num(e.prompt_length); o.plen_n = 1; } }
     if (n === 'api_request') {
-      o.requests = 1; o.tokens = inAll + num(e.output_tokens); o.cost = num(e.cost_usd); o.cache_read = num(e.cache_read); o.input_all = inAll;
-      if (e.a['agent.name'] == null) o.main_requests = 1;
+      o.requests = isSide(e) ? 0 : 1; o.tokens = inAll + num(e.output_tokens); o.cost = num(e.cost_usd); o.cache_read = num(e.cache_read); o.input_all = inAll;
+      if (e.a['agent.name'] == null) o.main_requests = o.requests;
     }
     if (n === 'tool_result') { o.tools = 1; if (Number(e.success) === 0) o.tool_fail = 1; if (EDIT.has(e.tool_name)) o.edits = 1; if (WEB.has(e.tool_name)) o.web = 1; if (String(e.tool_name || '').startsWith('mcp__')) o.mcp = 1; }
     if (n === 'tool_decision') {
@@ -31,15 +37,13 @@ export default {
     return Object.keys(o).length ? o : null;
   }, { max: ['last_active'] }),
   async read(S, q) {
-    const w = q.where('c');
-    const rows = await S.all(`SELECT c.user_key, ${M.map((k) => `SUM(${k}) ${k}`).join(', ')}, MAX(last_active) last_active,
-        COUNT(DISTINCT CASE WHEN prompts > 0 THEN session_id END) sessions, COUNT(DISTINCT CASE WHEN prompts > 0 THEN ${dayExpr(q)} END) active_days
-      FROM ${q.table} c WHERE ${w.sql} GROUP BY c.user_key`, w.params);
+    const [rows, mine] = await Promise.all([ask(S, q, SUMS), ask(S, q, ASKED)]);
+    const askedBy = new Map(mine.map((r) => [r.user_key, r]));
     return { people: people(new Map(rows.map((r) => [r.user_key, r])), (r) => {
-      const v = (k) => num(r[k]), pr = v('prompts');
+      const v = (k) => num(r[k]), a = askedBy.get(r.user_key) || {}, pr = num(a.n);
       return {
         prompts: pr, sessions: v('sessions'), tokens: v('tokens'), cost: v('cost'), requests: v('requests'),
-        avgPrompt: v('plen_n') ? Math.round(v('plen_sum') / v('plen_n')) : null,
+        avgPrompt: num(a.len_n) ? Math.round(num(a.len) / num(a.len_n)) : null,
         autonomy: pr ? v('main_requests') / pr : null, toolsPerPrompt: pr ? v('tools') / pr : null,
         tools: v('tools'), toolFail: v('tool_fail'), apiErrors: v('api_errors'), failRate: v('tools') ? v('tool_fail') / v('tools') : null,
         asks: v('asks'), rejects: v('rejects'), blocked: v('blocked'), decisions: v('decisions'), cacheHit: v('input_all') ? v('cache_read') / v('input_all') : null,

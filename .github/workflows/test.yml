@@ -22,6 +22,8 @@ jobs:
         if: ${{ !github.event.repository.private }}
         run: for p in service infra bench .private-paths; do test ! -e "$p" || { echo "::error::$p must never be in the public repository"; exit 1; }; done
       - run: npm ci
+      - name: No high or critical npm advisories
+        run: npm audit --omit=dev --audit-level=high
       - run: npm test
 
   app:

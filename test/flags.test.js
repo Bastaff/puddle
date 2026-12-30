@@ -45,6 +45,17 @@ test('other rules need clear evidence', () => {
   assert.equal(R.heavyRule({ prompts: 20, tokens: 2e6 }, { prompts: 100, tokens: 6e6 }), null);
 });
 
+test('report due: work over 2 days old that no report covers, and nothing when the Mac says nothing', () => {
+  const work = at(NOW, [9, 3.5, 1]);
+  assert.equal(R.reportRule(undefined, work, NOW), null, 'an older app: unknown');
+  assert.equal(R.reportRule(NOW - 0.5 * DAY, work, NOW), null, 'reported after all work');
+  assert.equal(R.reportRule(NOW - 2 * DAY, work, NOW), null, 'only work from yesterday is new');
+  assert.equal(R.reportRule(null, [], NOW), null, 'no work');
+  assert.equal(R.reportRule(null, at(NOW, [2]), NOW), null, 'exactly 2 days');
+  assert.deepEqual(R.reportRule(NOW - 5 * DAY, work, NOW), { kind: 'report', level: 'info', text: 'Run puddle-report', evidence: { reported: NOW - 5 * DAY, since: NOW - 3.5 * DAY, days: 3 } });
+  assert.deepEqual(R.reportRule(null, work, NOW).evidence, { reported: null, since: NOW - 9 * DAY, days: 9 });
+});
+
 test('precision on synthetic teams with planted problems and decoys is at least 90%', async () => {
   const r = await evaluate(1, [7]);
   assert.ok(r.precision >= 0.9, `precision ${r.precision}: ${r.falseAlarms.join('; ')}`);

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseLogs, parseMetrics, cumulativeDelta } from '../collector/otlp.js';
+import { parseLogs, parseMetrics, cumulativeDelta, scrubPayload, scrubMetrics, ATTRS } from '../collector/otlp.js';
+import { SENT } from '../companion/mirror.js';
 import { openDb } from '../collector/db.js';
 import { makeQueries } from '../collector/queries.js';
 
@@ -22,7 +23,7 @@ const logs = {
       { timeUnixNano: String(now), body: { stringValue: 'claude_code.tool_result' }, attributes: [...ident,
         s('event.name', 'tool_result'), s('event.sequence', 2), s('tool_name', 'Bash'), s('success', 'false'), s('duration_ms', 42)] },
       { timeUnixNano: String(now), body: { stringValue: 'claude_code.user_prompt' }, attributes: [...ident,
-        s('event.name', 'user_prompt'), s('event.sequence', 3), s('prompt_length', 37), s('prompt', 'secret text'), s('prompt_text', 'secret text')] },
+        s('event.name', 'user_prompt'), s('event.sequence', 3), s('prompt_length', 37), s('prompt.source', 'typed'), s('prompt', 'secret text'), s('prompt_text', 'secret text')] },
     ] }],
   }],
 };
@@ -53,6 +54,13 @@ test('parses events with identity and never keeps prompt text', async () => {
 test('raw archive is scrubbed of prompt text', async () => {
   const { scrubPayload } = await import('../collector/otlp.js');
   assert.equal(JSON.stringify(scrubPayload(structuredClone(logs))).includes('secret text'), false);
+});
+
+test('the scrubbed copy reads as the same rows and metrics on the website', async () => {
+  const { scrubPayload, scrubMetrics } = await import('../collector/otlp.js');
+  assert.deepEqual(parseLogs(scrubPayload(structuredClone(logs))), parseLogs(logs));
+  const m = metric(12);
+  assert.deepEqual(parseMetrics(scrubMetrics(structuredClone(m))).map(({ ts, ...r }) => r), parseMetrics(m).map(({ ts, ...r }) => r));
 });
 
 test('cumulative delta handles growth and resets', async () => {
@@ -131,7 +139,7 @@ test('days groups activity by the local calendar day', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cu-days-'));
   const store = openDb(path.join(dir, 'u.db'));
   const late = Date.UTC(2026, 0, 1, 23, 30);
-  const ev = (ts, id) => ({ timeUnixNano: String(BigInt(ts) * 1000000n), attributes: [...ident, s('event.name', 'user_prompt'), s('prompt.id', id), s('prompt_length', 4)] });
+  const ev = (ts, id) => ({ timeUnixNano: String(BigInt(ts) * 1000000n), attributes: [...ident, s('event.name', 'user_prompt'), s('prompt.id', id), s('prompt_length', 4), s('prompt.source', 'typed')] });
   store.insertEvents(parseLogs({ resourceLogs: [{ scopeLogs: [{ logRecords: [ev(late, 'a'), ev(late - 3 * 3600_000, 'b')] }] }] }));
   const q = makeQueries(store.db);
   const f = { from: late - DAY_MS, to: late + 1000 };
@@ -164,4 +172,51 @@ test('excluded sessions (self-tests) are left out of every view', async () => {
   assert.equal((await q.summary(f)).prompts, 0);
   assert.equal((await q.team(f)).headline.prompts, 0);
   store.close();
+});
+
+const MARK = 'FAKE SECRET /Users/x/marker';
+const UNKNOWN = ['command_name', 'workspace.host_paths', 'server_name', 'hook_matcher', 'hook_definitions', 'body_ref', 'vcs.ref.head.name', 'user.invented', 'future_text', 'constructor',
+  'prompt', 'prompt_text', 'response', 'body', 'tool_input', 'tool_parameters', 'full_command', 'file_path', 'error.message'];
+const EVENTS = ['user_prompt', 'api_request', 'api_error', 'tool_result', 'tool_decision', 'compaction', 'subagent_completed', 'skill_activated', 'plugin_loaded', 'plugin_installed', 'mcp_server_connection',
+  'hook_execution_start', 'hook_execution_complete', 'permission_mode_changed', 'at_mention', 'session_start', 'interrupt', 'code_lines', 'api_retry', 'session_totals', 'turn_cost', 'future_event'];
+const CODEX_EVENTS = [['codex.user_prompt'], ['codex.sse_event', s('event.kind', 'response.completed'), s('output_token_count', 5)], ['codex.tool_result', s('tool_name', 'shell')], ['codex.tool_decision', s('decision', 'approved')],
+  ['codex.api_request', s('http.response.status_code', 500)], ['codex.turn_cost', s('usage.estimated_usd', 1)], ['codex.conversation_starts']];
+const marked = () => [...UNKNOWN.map((k) => s(k, MARK)), { key: 'future_list', value: { arrayValue: { values: [{ stringValue: MARK }] } } }, { key: 'model', value: { kvlistValue: { values: [s('text', MARK)] } } }];
+const around = (records) => ({ resourceLogs: [{ resource: { attributes: marked() }, scopeLogs: [{ scope: { name: 'x', attributes: marked() }, logRecords: records }] }] });
+
+test('an attribute Puddle does not know never reaches a stored row or the scrubbed copy, for every event', () => {
+  for (const [name, ...own] of [...EVENTS.map((n) => [n]), ...CODEX_EVENTS]) {
+    const body = around([{ timeUnixNano: String(now), severityText: MARK, body: { stringValue: MARK }, attributes: [s('event.name', name), s('session.id', 's1'), s('conversation.id', 's1'), ...own, ...marked(), s('error', MARK)] }]);
+    const rows = parseLogs(structuredClone(body)), sent = scrubPayload(structuredClone(body));
+    assert.equal(rows.length, 1, name);
+    assert.equal(rows[0].session.session_id, 's1', name);
+    assert.ok(!JSON.stringify(rows).includes('FAKE'), `${name}: stored`);
+    assert.ok(!JSON.stringify(sent).includes('FAKE'), `${name}: sent`);
+    assert.ok(Object.keys(rows[0].attrs).every((k) => Object.hasOwn(ATTRS, k)), name);
+    assert.equal(parseLogs(sent).length, 1, name);
+  }
+  assert.equal(parseLogs(around([{ attributes: [s('event.name', MARK)] }])).length, 0, 'a sentence is no event name');
+});
+
+test('counts, flags and labels keep their shape: text in one is dropped', () => {
+  const free = new Set(['id', 'name']);
+  for (const [k, kind] of Object.entries(ATTRS)) {
+    if (free.has(kind) || k === 'event.name') continue;
+    const [row] = parseLogs({ resourceLogs: [{ scopeLogs: [{ logRecords: [{ timeUnixNano: String(now), attributes: [s('event.name', 'api_error'), s(k, MARK)] }] }] }] });
+    assert.ok(!JSON.stringify(row).includes('FAKE'), k);
+  }
+});
+
+test('metrics keep only known attributes, stored and sent', () => {
+  const m = metric(12), dp = m.resourceMetrics[0].scopeMetrics[0].metrics[0].sum.dataPoints[0];
+  m.resourceMetrics[0].scopeMetrics[0].metrics[0].description = MARK;
+  dp.attributes.push(...marked()); dp.exemplars = [{ filteredAttributes: marked() }];
+  const [p] = parseMetrics(m);
+  assert.equal(p.type, 'user'); assert.equal(p.value, 12);
+  assert.ok(!JSON.stringify(p).includes('FAKE'));
+  assert.ok(!JSON.stringify(scrubMetrics(structuredClone(m))).includes('FAKE'));
+});
+
+test('every field the history upload sends is one the parser keeps', () => {
+  assert.deepEqual([...SENT].filter((k) => !Object.hasOwn(ATTRS, k)), []);
 });
